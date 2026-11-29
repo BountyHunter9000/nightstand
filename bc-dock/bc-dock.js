@@ -9,7 +9,7 @@
 "use strict";
 
 (() => {
-	const VERSION = 23; // 3: add-on versions in the header, tooltips and ⚙; 4: per-panel minWidth/maxWidth; 5: steps aside for game popups; 6: slimmer ⚙ panel; 7: themes; 8: Royal (blue/gold); 9: says when the dev folder moved; 10: developer tools only when a loader turns them on; 11: Little Black Book; 12: Afterglow in the developer reload; 13: character name in the browser tab, title markers for add-ons, Quiet, Held Remote and Vibe Fix in the developer reload; 14: the Nightstand loader (⚙ → Add-ons, a version for each add-on); 15: checks for add-on updates every 24 h and points them out on ⚙; 16: a Nightstand page in the game's Preferences → Extensions, test versions (⚙ → Show test versions); 17: no stray "null" in ⚙ and the Preferences page; 18: floating windows (drag a panel's title bar off the rail); 19: steps aside for the game's toast notices (R134 beeps), code cleanup; 20: renamed Nightstand (was BC Toolkit); 21: the repository's name comes from toolkit.json ("repo"), so a renamed repository needs only a new list; 22: the repository is BountyHunter9000/nightstand (was bc-toolkit); 23: panels with a height (Little Black Book) fill a window of that height, and their bottom edge (and a floating window's corner) resizes it
+	const VERSION = 24; // 3: add-on versions in the header, tooltips and ⚙; 4: per-panel minWidth/maxWidth; 5: steps aside for game popups; 6: slimmer ⚙ panel; 7: themes; 8: Royal (blue/gold); 9: says when the dev folder moved; 10: developer tools only when a loader turns them on; 11: Little Black Book; 12: Afterglow in the developer reload; 13: character name in the browser tab, title markers for add-ons, Quiet, Held Remote and Vibe Fix in the developer reload; 14: the Nightstand loader (⚙ → Add-ons, a version for each add-on); 15: checks for add-on updates every 24 h and points them out on ⚙; 16: a Nightstand page in the game's Preferences → Extensions, test versions (⚙ → Show test versions); 17: no stray "null" in ⚙ and the Preferences page; 18: floating windows (drag a panel's title bar off the rail); 19: steps aside for the game's toast notices (R134 beeps), code cleanup; 20: renamed Nightstand (was BC Toolkit); 21: the repository's name comes from toolkit.json ("repo"), so a renamed repository needs only a new list; 22: the repository is BountyHunter9000/nightstand (was bc-toolkit); 23: panels with a height (Little Black Book) fill a window of that height, and their bottom edge (and a floating window's corner) resizes it; 24: the game's toast notices (beeps) show above the dock instead of the dock fading out for them
 	const prev = window.BCDock;
 	if (prev && prev.version >= VERSION && !window.__bcDockReload) return;
 	delete window.__bcDockReload;
@@ -220,6 +220,8 @@
 #bcd-rail.empty{display:none}
 #bcd-rail,:is(#bcd-fly,.bcd-float){transition:opacity .2s}
 .bcd-yield #bcd-rail,.bcd-yield :is(#bcd-fly,.bcd-float){opacity:.12;pointer-events:none}
+/* The game's toast notices (beeps…) above the dock's panels and windows, so they never hide behind them */
+html .toast-container{--z-index:2147483000}
 .bcd-tab{position:relative;width:${TAB}px;height:${TAB}px;display:flex;align-items:center;justify-content:center;font:22px/1 sans-serif;cursor:pointer;
 	background:var(--bcd-tab);border:2px solid var(--bcd-line);box-shadow:0 3px 10px #0008;opacity:.85;color:var(--bcd-text)}
 #bcd-rail.left .bcd-tab{border-left:none;border-radius:0 12px 12px 0}
@@ -1085,15 +1087,15 @@
 	ro.observe(rail);
 
 	// ---------- stepping aside for the game's own popups ----------
-	// While the game shows a notice, any part of the dock over it fades out and lets clicks through, so the notice can
-	// be read and clicked; it comes back when the notice is gone. R134 shows beeps and other notices as toasts (page
-	// elements in .toast-container, top left); older versions drew a beep across the top strip of the canvas
-	// (ServerBeep), which is still checked for them.
+	// R134 shows beeps and other notices as toasts (page elements in .toast-container, top left); the CSS above lifts
+	// them over the dock, so they need nothing here (fading the dock for each one made a big window like Little Black
+	// Book blink away with every beep). Older versions drew a beep across the top strip of the canvas (ServerBeep),
+	// which can't be lifted: while one shows, any part of the dock over it fades out and lets clicks through.
 	const POPUP_BAND = 0.07; // top 7% of the canvas (the old beep box is 50 of 1000 game units tall)
 	/** @returns {{ top: number, bottom: number, left: number, right: number }[]} */
 	function popupRects() {
 		/** @type {{ top: number, bottom: number, left: number, right: number }[]} */
-		const out = [...document.querySelectorAll(".toast-container .toast")].map((t) => t.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+		const out = [];
 		try {
 			const beep = /** @type {any} */ (window).ServerBeep;
 			if (beep && beep.Timer > Date.now() && beep.Message) {
@@ -1101,7 +1103,7 @@
 				if (c && c.width) out.push({ top: c.top, bottom: c.top + c.height * POPUP_BAND, left: c.left, right: c.right });
 			}
 		} catch {
-			// not this game version: only the toasts count
+			// not this game version: nothing to step aside for
 		}
 		return out;
 	}
