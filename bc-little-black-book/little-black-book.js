@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.4", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.5", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -39,7 +39,7 @@
 	 * @typedef {{ A: string, G: AssetGroupName, C?: any }} LBBLook one slot of a full look (the wardrobe's Copy format)
 	 * @typedef {{ pieces: LBBPiece[], full: LBBLook[], restraints: LBBPiece[], family: IAssetFamily }} LBBSnapshot an outfit as it was worn
 	 * @typedef {LBBSnapshot & { key: string, id: number, name: string, from: number | null, fromName: string, savedAt: number, fav: boolean }} LBBOutfit a saved outfit
-	 * @typedef {{ name: string, linesEl: HTMLElement, items: LBBLogItem[], sessionIds: Set<number>, visits: LBBSession[], find: string, people?: LBBPeople, starEl?: HTMLElement }} LBBRoomView the room log on screen
+	 * @typedef {{ name: string, linesEl: HTMLElement, items: LBBLogItem[], sessionIds: Set<number>, visits: LBBSession[], find: string, people?: LBBPeople, starEl?: HTMLElement, limit?: number }} LBBRoomView the room log on screen
 	 */
 	/** @param {number} ms */
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -4264,6 +4264,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			const findEl = h("input", { type: "search", placeholder: "Find in this room", style: "flex:1;min-width:120px" });
 			findEl.addEventListener("input", () => {
 				view.find = findEl.value.trim().toLowerCase();
+				view.limit = 0;
 				drawLines(view);
 			});
 			const filterBtns = FILTER_TYPES.map(([label]) =>
@@ -4373,10 +4374,34 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			draw();
 		}
 
+		// A room log shows its newest lines, and more on request: a busy room (or a denial belt's spam) logs tens of
+		// thousands, and putting them all on the page froze the tab. Find and the filters still go through all of them.
+		const ROOM_LINES_SHOWN = 500;
 		/** @param {LBBRoomView} view */
 		function drawLines(view) {
 			const shown = view.items.filter((l) => lineVisible(l, view.find));
-			view.linesEl.replaceChildren(...shown.map((l) => lineEl(l, view.find, view.people)));
+			const limit = view.limit || ROOM_LINES_SHOWN;
+			const hidden = Math.max(0, shown.length - limit);
+			const more = hidden
+				? h(
+					"div",
+					{ style: "text-align:center;padding:6px" },
+					h(
+						"button",
+						{
+							onclick: () => {
+								const el = view.linesEl;
+								const fromBottom = el.scrollHeight - el.scrollTop;
+								view.limit = limit + Math.max(ROOM_LINES_SHOWN, 1000);
+								drawLines(view);
+								el.scrollTop = el.scrollHeight - fromBottom; // stay on the lines you were reading
+							},
+						},
+						`Show earlier lines (${hidden} more)`
+					)
+				)
+				: null;
+			view.linesEl.replaceChildren(...(more ? [more] : []), ...shown.slice(hidden).map((l) => lineEl(l, view.find, view.people)));
 		}
 
 		/**
@@ -4388,6 +4413,8 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 			view.items.push(...items);
 			for (const l of items) if (lineVisible(l, view.find)) el.append(lineEl(l, view.find, view.people));
+			// left open in a busy room: drop back to the newest lines now and then, while you're reading the bottom
+			if (atBottom && el.childElementCount > (view.limit || ROOM_LINES_SHOWN) + 200) drawLines(view);
 			if (atBottom) el.scrollTop = el.scrollHeight;
 		}
 
