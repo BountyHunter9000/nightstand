@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.5", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.6", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -456,19 +456,88 @@
 		);
 	}
 
+	// Hidden add-on messages are kept one per add-on (the latest): enough for add-on detection and the Mod messages
+	// tab. Before 1.3.6 each was kept under its whole text, and some add-ons put changing data in it (Liko AEE's status),
+	// so every message added an entry: tens of thousands in a busy book, hundreds of KB per profile.
+	/** @param {string} content */
+	const modKey = (content) => (content.match(/^[^:\s{[(]+/)?.[0] || content).slice(0, 40);
+	const MOD_MSG_RESAVE_MS = 5 * 60_000; // the same add-on's message from the same person: saved again only after this
+	/** @type {Map<string, number>} */
+	const modSavedAt = new Map();
+	/**
+	 * One entry per add-on, the latest of each
+	 * @param {Record<string, any> | undefined} mods
+	 * @returns {Record<string, any>}
+	 */
+	function compactMods(mods) {
+		/** @type {Record<string, any>} */
+		const out = {};
+		for (const [content, m] of Object.entries(mods || {})) {
+			const k = modKey(content);
+			if (!out[k] || (m?.at || 0) > (out[k].at || 0)) out[k] = m;
+		}
+		return out;
+	}
+
 	/** @param {ServerChatRoomMessage} msg */
 	function captureHidden(msg) {
 		if (!prefs.captureAddonMsgs || msg.Sender === Player.MemberNumber || typeof msg.Content !== "string") return;
+		if (typeof msg.Sender !== "number") return;
+		const k = modKey(msg.Content);
+		const seenKey = `${msg.Sender}:${k}`;
+		if (Date.now() - (modSavedAt.get(seenKey) || 0) < MOD_MSG_RESAVE_MS) return;
 		const json = JSON.stringify(msg);
 		if (json.length > MAX_HIDDEN_MSG_CHARS) return;
+		modSavedAt.set(seenKey, Date.now());
 		const snap = JSON.parse(json);
 		const known = typeof ChatRoomCharacter !== "undefined" ? ChatRoomCharacter.find((ch) => ch.MemberNumber === msg.Sender) : null;
-		if (typeof msg.Sender !== "number") return;
 		updateRecord(msg.Sender, (rec) => {
 			if (!rec.name && known) rec.name = known.Name;
-			rec.modMessages = rec.modMessages || {};
-			rec.modMessages[msg.Content] = { at: Date.now(), msg: snap };
+			rec.modMessages = compactMods(rec.modMessages);
+			rec.modMessages[k] = { at: Date.now(), msg: snap };
 		}).catch((err) => console.warn(TAG, err));
+	}
+
+	// One-time cleanup of books from before 1.3.6: each profile's add-on messages down to one per add-on. A few
+	// profiles at a time, with a pause between, so a big book doesn't freeze the tab. Marked done in the meta store.
+	/** @type {number | null} */
+	let modCompactFor = null;
+	async function compactModMessages() {
+		const owner = me();
+		if (!owner || modCompactFor === owner) return;
+		modCompactFor = owner;
+		try {
+			await ensureDb();
+			if (await reqDone(storeOf("meta").get("modCompact1"))) return;
+			const keys = /** @type {string[]} */ (await reqDone(storeOf("profiles").index("owner").getAllKeys(owner)));
+			let saved = 0;
+			for (let i = 0; i < keys.length; i += 20) {
+				if (me() !== owner) return void (modCompactFor = null);
+				const t = openDb().transaction("profiles", "readwrite");
+				const store = t.objectStore("profiles");
+				for (const key of keys.slice(i, i + 20)) {
+					const req = store.get(key);
+					req.onsuccess = () => {
+						const rec = req.result;
+						if (!rec?.modMessages) return;
+						const before = Object.keys(rec.modMessages).length;
+						rec.modMessages = compactMods(rec.modMessages);
+						if (Object.keys(rec.modMessages).length < before) {
+							saved += before - Object.keys(rec.modMessages).length;
+							store.put(rec);
+						}
+					};
+				}
+				await txDone(t);
+				await sleep(30);
+			}
+			await reqDone(storeOf("meta", "readwrite").put({ key: "modCompact1", at: Date.now(), removed: saved }));
+			if (saved) console.log(TAG, `add-on messages: kept the latest per add-on, removed ${saved} older copies`);
+			ui.refreshSoon();
+		} catch (e) {
+			modCompactFor = null;
+			console.warn(TAG, "add-on message cleanup failed", e);
+		}
 	}
 
 	// Each answer to the online-friends query: who's online now. Per friend we keep when they were last seen online
@@ -1915,7 +1984,7 @@
 				for (const [ext, info] of Object.entries(/** @type {Record<string, any>} */ (/** @type {any} */ (dict[0]).Content))) note(ext, info?.version ? String(info.version) : null, "messages", m.at);
 				continue;
 			}
-			const key = content.replace(/:.*$/, "");
+			const key = modKey(content);
 			const name = key === "LikoAEE" ? "Liko AEE" : messageAddon(key) || `Unknown (${key.slice(0, 40)})`;
 			const payload = Array.isArray(dict) ? dict.map((/** @type {any} */ x) => (x && typeof x === "object" ? { ...x, message: parseMaybe(x.message) } : x)) : parseMaybe(dict);
 			note(name, findVersion(payload), "messages", m.at);
@@ -6030,6 +6099,7 @@ Not in the add-on directory: opens a GitHub search.`;
 			requestOnlineFriends();
 		}
 		if (bellsFor !== me()) loadBells();
+		if (modCompactFor !== me()) compactModMessages().catch(() => {});
 		// While anything is queued, or a friend is flagged 🔔, check who's online every minute
 		if (((outbox.length && prefs.outboxAutoSend) || watchedOnline()) && Date.now() - lastOutboxPoll > OUTBOX_POLL_MS) {
 			lastOutboxPoll = Date.now();
