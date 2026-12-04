@@ -158,9 +158,10 @@ How it works:
   [Sharing](#sharing): asking people in the room when you open Afterglow (which you can turn off), and
   answering people your sharing settings allow (off until you turn it on). `/afterglow stats` is a
   local line only you see.
-- Counts, records and the current stretch are saved in your account's `ExtensionSettings.Afterglow`, so
+- Counts (session, today and all time), records and the current stretch are saved in your account's `ExtensionSettings.Afterglow`, so
   they follow you to other computers. The recent list is kept in this browser's `localStorage`
-  (`Afterglow.log.<member number>`, the last 1000 events), and so is the current session
+  (`Afterglow.log.<member number>`, the last 1000 events; older ones drop off the list, but the counts keep
+  going), and so is the current session
   (`Afterglow.session.<member number>`).
 - **⚙ → Reset → Reset everything** starts the counts, records and recent list over from zero; your
   settings (sharing, belt, clocks) stay. It asks first.

@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_Afterglow", fullName: "Nightstand: Afterglow", version: "0.8.4", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-afterglow" };
+	const MOD_INFO = { name: "NS_Afterglow", fullName: "Nightstand: Afterglow", version: "0.8.5", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-afterglow" };
 	const TAG = "[Afterglow]";
 	const SETTINGS_KEY = "Afterglow";
 	const LOG_MAX = 1000;
@@ -48,7 +48,7 @@
 	 * @typedef {"item" | "none" | number} AgLevel who may see a part: the game's item permission, nobody, or a level 0-5
 	 * @typedef {[number, AgKind | "away", string, (string | number)?]} AgLogEntry [time, kind, room, how (or ms away)]
 	 * @typedef {{ on: boolean, counts: AgLevel, records: AgLevel, held: AgLevel, look: boolean }} AgShare
-	 * @typedef {{ v: number, since: number, totals: Record<AgKind, number>, base: Record<AgKind, number>, last: Partial<Record<AgKind, number>>, lastOrgasmAt: number | null, streakStart: number, streak: Record<AgStreakKind, number>, rec: { gap: AgGap | null, gapOnline: AgGap | null } & Record<AgStreakKind, number>, show: AgKind, held: Record<AgHeldKind, number>, edgeMs: number, heldEdge: number | null, edgeSince: number, edgeDay: { d: string, ms: number }, timeMode: "real" | "online", alive: number, away: [number, number][], share: AgShare, belt: { mode: "ask" | "auto" | "off", show: boolean, ignored: number } }} AgState
+	 * @typedef {{ v: number, since: number, totals: Record<AgKind, number>, base: Record<AgKind, number>, last: Partial<Record<AgKind, number>>, lastOrgasmAt: number | null, streakStart: number, streak: Record<AgStreakKind, number>, rec: { gap: AgGap | null, gapOnline: AgGap | null } & Record<AgStreakKind, number>, show: AgKind, held: Record<AgHeldKind, number>, edgeMs: number, heldEdge: number | null, edgeSince: number, edgeDay: { d: string, ms: number }, today: { d: string, counts: Record<AgKind, number> }, timeMode: "real" | "online", alive: number, away: [number, number][], share: AgShare, belt: { mode: "ask" | "auto" | "off", show: boolean, ignored: number } }} AgState
 	 * @typedef {{ start: number, last: number, edgeMs: number } & Record<AgKind, number>} AgSession
 	 * @typedef {{ since: number, exact: boolean, streak: Record<AgStreakKind, number>, session: Record<AgKind, number>, today: Record<AgKind, number>, all: Record<AgKind, number> }} AgSharedCounts
 	 * @typedef {{ gap: { ms: number, exact: boolean, manual: boolean } | null, rec: Record<AgStreakKind, number>, edge: { session: number, today: number, all: number }, online: boolean }} AgSharedRecords
@@ -95,6 +95,9 @@
 		heldEdge: null, // time edged since the current edging timer started (null: none, or it started before 0.8.0)
 		edgeSince: Date.now(), // when Afterglow started counting time edged, or it was last reset
 		edgeDay: { d: "", ms: 0 }, // time edged today (d: the local date it's for)
+		// today's counts (d: the local date they're for). Kept as counters, not worked out from the recent list, which
+		// holds only the last LOG_MAX events: a denial belt that ruins every few seconds filled it in a morning.
+		today: { d: "", counts: zeroCounts() },
 		timeMode: "real", // "real": clocks and records count all time; "online": only time you were logged in
 		alive: 0, // the last "still here" saved with the account (every few minutes), to find time away on another device
 		away: [], // [from, to]: stretches you were away (logged out, tab closed, disconnected), newest last
@@ -136,6 +139,8 @@
 		out.heldEdge = typeof s.heldEdge === "number" && s.heldEdge >= 0 && out.held.edged ? Math.round(s.heldEdge) : null;
 		out.edgeSince = num(s.edgeSince, out.since);
 		if (s.edgeDay && typeof s.edgeDay.d === "string") out.edgeDay = { d: s.edgeDay.d, ms: num(s.edgeDay.ms) };
+		if (s.today && typeof s.today.d === "string") for (const k of KIND_KEYS) out.today.counts[k] = num(s.today.counts?.[k]);
+		if (s.today && typeof s.today.d === "string") out.today.d = s.today.d;
 		/**
 		 * @param {any} g
 		 * @returns {AgGap | null}
@@ -171,6 +176,7 @@
 			state = fresh();
 		}
 		log = readLog();
+		if (!state.today.d) state.today = { d: dayKey(), counts: todayFromLog() };
 		session = readSession();
 		const before = Math.max(state.alive || 0, readAlive());
 		const now = Date.now();
@@ -324,10 +330,13 @@
 		state.totals[kind]++;
 		state.last[kind] = now;
 		session[kind]++;
+		const today = todayCounts();
+		today[kind]++;
 		if (how === "failed") {
 			state.totals.failed++;
 			state.last.failed = now;
 			session.failed++;
+			today.failed++;
 		}
 		if (kind === "orgasm") {
 			// The stretch that just ended: a new record if it's the longest (only a lower bound if it started at install)
@@ -549,7 +558,13 @@
 		const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 		return d.toDateString() === new Date().toDateString() ? time : `${fmtDay(t)} ${time}`;
 	};
+	/** Today's counts, as kept (a new day starts them at 0) */
 	function todayCounts() {
+		if (state.today.d !== dayKey()) state.today = { d: dayKey(), counts: zeroCounts() };
+		return state.today.counts;
+	}
+	/** Today's counts from the recent list: only for a save from before 0.8.5, which kept no counters */
+	function todayFromLog() {
 		const start = new Date();
 		start.setHours(0, 0, 0, 0);
 		const out = zeroCounts();
@@ -1224,6 +1239,7 @@
 			state.totals.orgasm++;
 			state.last.orgasm = Math.max(state.last.orgasm || 0, x.t);
 			if (x.t >= session.start) session.orgasm++;
+			if (new Date(x.t).toDateString() === dayKey()) todayCounts().orgasm++;
 			state.lastOrgasmAt = x.t;
 			state.streakStart = x.t;
 			// This stretch: only what Afterglow saw after it
