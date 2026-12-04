@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.3", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.4", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -2149,6 +2149,10 @@
 .fm-dot.on{background:#4caf50}
 .fm-badge{background:#c2185b;color:#fff;border-radius:9px;padding:0 6px;font-size:11px;font-weight:700}
 .fm-live{color:#ff6b9a;font-size:11px;font-weight:700}
+.fm-inroom{display:flex;gap:4px 6px;flex-wrap:wrap;align-items:center;padding:6px 16px;border-bottom:1px solid var(--bcd-line-soft,#3a2e47)}
+.fm-inroom[hidden]{display:none}
+.fm-inroom a{color:var(--bcd-accent,#c9a8ff);text-decoration:none;padding:1px 6px;border:1px solid var(--bcd-line-soft,#3a2e47);border-radius:10px;white-space:nowrap}
+.fm-inroom a:hover{background:var(--bcd-line-soft,#3a2e47)}
 #fm-detail{flex:1;overflow:auto;padding:12px 16px;min-width:0}
 #fm-detail.fm-fill{overflow:hidden;padding:0;display:flex;flex-direction:column}
 #fm-tabs{display:flex;gap:4px;margin:10px 0;flex-wrap:wrap}
@@ -4256,6 +4260,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			const members = {};
 			for (const s of visits) Object.assign(members, s.members || {});
 			const lineCount = view.items.filter((l) => !l.marker).length;
+			const inRoomEl = h("div", { class: "fm-inroom", hidden: true });
 			const findEl = h("input", { type: "search", placeholder: "Find in this room", style: "flex:1;min-width:120px" });
 			findEl.addEventListener("input", () => {
 				view.find = findEl.value.trim().toLowerCase();
@@ -4327,11 +4332,45 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 						],
 					])
 				),
+				inRoomEl,
 				h("div", { class: "fm-filters" }, filterBtns, findEl),
 				linesEl
 			);
 			drawLines(view);
 			linesEl.scrollTop = linesEl.scrollHeight;
+			if (live) watchInRoom(view, inRoomEl);
+		}
+
+		/**
+		 * Who's in the room right now (while you're in it): a link to each one's profile. Checked every 2 s while the
+		 * room log is on screen, and redrawn only when someone came or went.
+		 * @param {LBBRoomView} view
+		 * @param {HTMLElement} el
+		 */
+		function watchInRoom(view, el) {
+			let shownKey = "";
+			const draw = () => {
+				if (roomView !== view || !el.isConnected) return clearInterval(timer);
+				const here = session && !session.closed && roomKey(session) === view.name;
+				const chars = here && typeof ChatRoomCharacter !== "undefined" ? ChatRoomCharacter.filter((c) => c.MemberNumber != null) : [];
+				const key = chars.map((c) => `${c.MemberNumber}:${CharacterNickname(c)}`).join("|");
+				if (key === shownKey) return;
+				shownKey = key;
+				el.hidden = !chars.length;
+				el.replaceChildren(
+					h("span", { class: "fm-muted" }, `In the room now (${chars.length}):`),
+					...chars.map((c) => {
+						const n = /** @type {number} */ (c.MemberNumber);
+						return h(
+							"a",
+							{ href: "#", title: `#${n}${n === me() ? " (you)" : ""} · ${addonSummary(n)}`, onclick: (/** @type {MouseEvent} */ e) => (e.preventDefault(), open(n, "profiles")) },
+							`${CharacterNickname(c)}${n === me() ? " (you)" : ""}`
+						);
+					})
+				);
+			};
+			const timer = setInterval(draw, 2000);
+			draw();
 		}
 
 		/** @param {LBBRoomView} view */
