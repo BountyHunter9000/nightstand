@@ -2223,6 +2223,8 @@
 .fm-inroom[hidden]{display:none}
 .fm-inroom a{color:var(--bcd-accent,#c9a8ff);text-decoration:none;padding:1px 6px;border:1px solid var(--bcd-line-soft,#3a2e47);border-radius:10px;white-space:nowrap}
 .fm-inroom a:hover{background:var(--bcd-line-soft,#3a2e47)}
+#fm-hoverpic{position:fixed;z-index:2147483001;pointer-events:none;background:#1b1424;border:1px solid var(--bcd-line,#5a4670);border-radius:8px;box-shadow:0 6px 24px #000a;padding:4px}
+#fm-hoverpic canvas{display:block;width:180px;height:333px}
 #fm-detail{flex:1;overflow:auto;padding:12px 16px;min-width:0}
 #fm-detail.fm-fill{overflow:hidden;padding:0;display:flex;flex-direction:column}
 #fm-tabs{display:flex;gap:4px;margin:10px 0;flex-wrap:wrap}
@@ -4472,7 +4474,13 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 						const n = /** @type {number} */ (c.MemberNumber);
 						return h(
 							"a",
-							{ href: "#", title: `#${n}${n === me() ? " (you)" : ""} · ${addonSummary(n)}`, onclick: (/** @type {MouseEvent} */ e) => (e.preventDefault(), open(n, "profiles")) },
+							{
+								href: "#",
+								title: `#${n}${n === me() ? " (you)" : ""} · ${addonSummary(n)}`,
+								onclick: (/** @type {MouseEvent} */ e) => (hideHoverPic(), e.preventDefault(), open(n, "profiles")),
+								onmouseenter: (/** @type {MouseEvent} */ e) => showHoverPic(n, /** @type {HTMLElement} */ (e.currentTarget)),
+								onmouseleave: hideHoverPic,
+							},
 							`${CharacterNickname(c)}${n === me() ? " (you)" : ""}`
 						);
 					})
@@ -4480,6 +4488,48 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			};
 			const timer = setInterval(draw, 2000);
 			draw();
+		}
+
+		// Hovering a name in "In the room now": a picture of that person as the room shows them right now. Drawn from
+		// the game's own picture of them (pose, expression and all), refreshed while you hover; nothing new is loaded.
+		/** @type {ReturnType<typeof setInterval> | undefined} */
+		let hoverPicTimer;
+		/**
+		 * @param {number} member
+		 * @param {HTMLElement} anchor
+		 */
+		function showHoverPic(member, anchor) {
+			hideHoverPic();
+			const cv = /** @type {HTMLCanvasElement} */ (h("canvas", { width: 300, height: 555 }));
+			const box = h("div", { id: "fm-hoverpic" }, cv);
+			document.body.append(box);
+			const r = anchor.getBoundingClientRect();
+			const w = 190;
+			const hgt = 343;
+			const left = r.right + 8 + w < innerWidth ? r.right + 8 : Math.max(4, r.left - 8 - w);
+			box.style.left = `${left}px`;
+			box.style.top = `${Math.max(4, Math.min(innerHeight - hgt - 4, r.top - hgt / 2))}px`;
+			const draw = () => {
+				const C = typeof ChatRoomCharacter !== "undefined" ? ChatRoomCharacter.find((c) => c.MemberNumber === member) : null;
+				const ctx = cv.getContext("2d");
+				if (!C || !ctx) return hideHoverPic();
+				if (!C.Canvas) CharacterAppearanceBuildCanvas(C);
+				if (!C.Canvas) return;
+				// the same crop as the outfit previews: the body's box plus a margin for hats and wings
+				const upper = typeof CanvasUpperOverflow === "number" ? CanvasUpperOverflow : 700;
+				const sh = 1000 + 80;
+				const sw = Math.round((sh * cv.width) / cv.height);
+				ctx.clearRect(0, 0, cv.width, cv.height);
+				ctx.drawImage(C.Canvas, Math.round((C.Canvas.width - sw) / 2), upper - 60, sw, sh, 0, 0, cv.width, cv.height);
+			};
+			draw();
+			// the list redraws when people come and go: a name gone from under the mouse takes its picture with it
+			hoverPicTimer = setInterval(() => (box.isConnected && anchor.isConnected ? draw() : hideHoverPic()), 500);
+		}
+		function hideHoverPic() {
+			clearInterval(hoverPicTimer);
+			hoverPicTimer = undefined;
+			document.getElementById("fm-hoverpic")?.remove();
 		}
 
 		// A room log shows its newest lines, and more on request: a busy room (or a denial belt's spam) logs tens of
