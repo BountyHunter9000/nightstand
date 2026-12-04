@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.8", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.9", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -4411,7 +4411,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 					h("button", { onclick: () => exportRoom(view, "txt") }, "Export TXT"),
 					h("button", { onclick: () => exportRoom(view, "html") }, "HTML"),
 					h("button", { onclick: () => exportRoom(view, "json") }, "JSON"),
-					live ? confirmButton("Purge log", () => purgeRoom(view), {}, { armed: "Click again to purge" }) : confirmButton("Delete room log", () => deleteRoom(view))
+					confirmButton("Purge log", () => purgeRoom(view), {}, { armed: "Click again to purge" })
 				),
 				h(
 					"details",
