@@ -134,7 +134,7 @@ again for the original. **Import outfit code** (above the saved outfits) puts a 
 **Favorite profiles**: ☆ on anyone, friend or not; favorites sort first and the filter has a
 **★ Favorites** view.
 
-**Online alerts**: 🔕 next to the ☆ on a profile flags that person; it turns to 🔔. When a flagged
+**Online alerts**: 🔕 next to the ☆ on a profile (or on their row in the Profiles and Chats lists) flags that person; it turns to 🔔. When a flagged
 friend comes online you get a desktop notification whenever you aren't looking at the game (another
 tab, another app, minimized), plus a line in your chat that only you see, saying which room they're
 in. **Test desktop notification** in Settings checks that your browser and Windows let them through. Little Black Book checks who's online about once a

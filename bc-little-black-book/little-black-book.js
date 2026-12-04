@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.6", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.7", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -2819,7 +2819,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 						row(
 							e.member === selected,
 							() => ((selected = e.member), renderList(), renderDetail()),
-							[e.member !== me() ? profileStar(e.member) : null, h("span", { class: `fm-dot${e.online ? " on" : ""}` }), h("span", { class: "grow" }, e.name)],
+							[e.member !== me() ? profileStar(e.member) : null, e.member !== me() ? profileBell(e.member) : null, h("span", { class: `fm-dot${e.online ? " on" : ""}` }), h("span", { class: "grow" }, e.name)],
 							`#${e.member} · ${e.member === me() ? "live" : e.rec?.data ? `seen ${ago(e.rec.lastSeen || 0)}` : "no snapshot"}${relationText(e)}`
 						)
 					);
@@ -2835,6 +2835,8 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 								c.member === chatMember,
 								() => openChat(c.member),
 								[
+									c.member !== me() ? profileStar(c.member) : null,
+									c.member !== me() ? profileBell(c.member) : null,
 									h("span", { class: `fm-dot${onlineOf(c.member) ? " on" : ""}` }),
 									c.pinned ? h("span", { title: "Pinned" }, "📌") : null,
 									h("span", { class: "grow", style: c.hidden ? "opacity:.5" : "" }, displayName(c.member)),
