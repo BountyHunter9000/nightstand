@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.7", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.8", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -4411,7 +4411,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 					h("button", { onclick: () => exportRoom(view, "txt") }, "Export TXT"),
 					h("button", { onclick: () => exportRoom(view, "html") }, "HTML"),
 					h("button", { onclick: () => exportRoom(view, "json") }, "JSON"),
-					live ? null : confirmButton("Delete room log", () => deleteRoom(view))
+					live ? confirmButton("Purge log", () => purgeRoom(view), {}, { armed: "Click again to purge" }) : confirmButton("Delete room log", () => deleteRoom(view))
 				),
 				h(
 					"details",
@@ -4508,9 +4508,9 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			const r = anchor.getBoundingClientRect();
 			const w = 190;
 			const hgt = 343;
-			const left = r.right + 8 + w < innerWidth ? r.right + 8 : Math.max(4, r.left - 8 - w);
-			box.style.left = `${left}px`;
-			box.style.top = `${Math.max(4, Math.min(innerHeight - hgt - 4, r.top - hgt / 2))}px`;
+			// below the name, so it doesn't cover the room's header; above it only when there's no room underneath
+			box.style.left = `${Math.max(4, Math.min(innerWidth - w - 4, r.left))}px`;
+			box.style.top = `${r.bottom + 6 + hgt < innerHeight ? r.bottom + 6 : Math.max(4, r.top - 6 - hgt)}px`;
 			const draw = () => {
 				const C = typeof ChatRoomCharacter !== "undefined" ? ChatRoomCharacter.find((c) => c.MemberNumber === member) : null;
 				const ctx = cv.getContext("2d");
@@ -4670,6 +4670,24 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		async function deleteRoom(view) {
 			await deleteVisits(view.visits.map((s) => s.id));
 			roomName = null;
+			roomView = null;
+			await reload(true);
+		}
+
+		// While you're in the room: drop every line logged so far (past visits too), but keep this visit going,
+		// so new lines carry on into an empty log
+		/** @param {LBBRoomView} view */
+		async function purgeRoom(view) {
+			const live = session && !session.closed ? session : null;
+			if (!live) return deleteRoom(view);
+			lineQueue = lineQueue.filter((m) => m.session !== live.id);
+			await deleteVisits(view.visits.map((s) => s.id).filter((id) => id !== live.id));
+			const keys = await reqDone(storeOf("roomMsgs").index("session").getAllKeys(live.id));
+			const t = openDb().transaction("roomMsgs", "readwrite");
+			for (const k of keys) t.objectStore("roomMsgs").delete(k);
+			await txDone(t);
+			live.count = 0;
+			saveSession();
 			roomView = null;
 			await reload(true);
 		}

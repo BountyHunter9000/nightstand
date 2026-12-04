@@ -73,8 +73,8 @@ it appeared in the chat log.
   default white); click one to open their profile.
 - Filters (Chat, Emote, Whisper, Action, Activity, Room changes, System), find-in-room, and
   **Search messages** across every room log and conversation.
-- While you're in the room, its log shows **In the room now**: everyone there, each a link to their profile; hover a name to see them as the room shows them right now.
-- Export a room's log as TXT, HTML or JSON. Delete a whole room log or a single visit.
+- While you're in the room, its log shows **In the room now**: everyone there, each a link to their profile; hover a name to see them as the room shows them right now (the picture opens below the name).
+- Export a room's log as TXT, HTML or JSON. Delete a whole room log or a single visit; while you're in the room, **Purge log** clears every line so far and keeps logging into an empty log.
 - ☆ to favorite a room; **Join** when you're not in a room.
 
 ### Lobby
