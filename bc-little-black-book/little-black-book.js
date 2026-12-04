@@ -381,9 +381,10 @@
 				const rec = (await dbGet(key)) || { key, owner: Player.MemberNumber, member, firstSeen: Date.now(), note: "", modMessages: {} };
 				mutate(rec);
 				await dbPut(rec);
+				ui.recordChanged(rec);
 			})
 			.catch((err) => console.warn(TAG, "save failed", err));
-		writeChain.then(() => ui.refreshSoon()).catch((err) => console.warn(TAG, err));
+		writeChain.then(() => ui.refreshSoon("view")).catch((err) => console.warn(TAG, err));
 		return writeChain;
 	}
 
@@ -494,7 +495,7 @@
 			}
 			if (before) for (const m of before.keys()) if (!onlineFriends.has(m)) updateRecord(m, (rec) => (rec.lastOffline = now)).catch((err) => console.warn(TAG, err));
 		}
-		ui.refreshSoon();
+		ui.refreshSoon("view");
 		ui.onOutboxChanged();
 		deliverOutbox().catch((err) => console.warn(TAG, err));
 	}
@@ -697,7 +698,7 @@
 		}
 		for (const c of characters || []) if (c && typeof c.MemberNumber === "number") rememberMember(c);
 		saveSession();
-		ui.refreshSoon();
+		ui.refreshSoon("view");
 	}
 
 	// Script started (or page reloaded) while already in a room: continue that room's last session if it's recent
@@ -2052,7 +2053,7 @@
 				if (val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1).replace(/""/g, '"');
 				craftText.set(line.slice(0, i), val);
 			}
-			ui.refreshSoon();
+			ui.refreshSoon("view");
 		})
 		.catch((err) => console.warn(TAG, "crafting text load failed", err));
 
@@ -2652,12 +2653,50 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			if (withDetail || section === "profiles") renderDetail();
 		}
 
-		function refreshSoon() {
-			if (!panel || refreshTimer) return;
+		// What changed since the window last drew. Profiles, the live room visit and who's online are kept in memory, so
+		// most changes only redraw ("view"); reading every profile, visit and outfit back from the database ("all") on each
+		// one took seconds with a big book, twice a second in a busy room, and the window stopped keeping up.
+		/** @type {Set<"view" | "sessions" | "convs" | "all">} */
+		const refreshWhat = new Set();
+		/** @param {"view" | "sessions" | "convs" | "all"} [what] */
+		function refreshSoon(what = "all") {
+			if (!panel) return;
+			refreshWhat.add(what);
+			if (refreshTimer) return;
 			refreshTimer = setTimeout(() => {
 				refreshTimer = undefined;
-				reload().catch((err) => console.warn(TAG, err));
+				const pending = new Set(refreshWhat);
+				refreshWhat.clear();
+				(pending.has("all") ? reload() : refreshParts(pending)).catch((err) => console.warn(TAG, err));
 			}, 500);
+		}
+		/**
+		 * Reads back only the stores that changed, then redraws
+		 * @param {Set<string>} what
+		 */
+		async function refreshParts(what) {
+			if (!panel) return;
+			await ensureDb();
+			const owner = me();
+			if (what.has("sessions")) sessions = /** @type {LBBSession[]} */ (await reqDone(storeOf("sessions").index("owner").getAll(owner))).sort((a, b) => b.start - a.start);
+			if (what.has("convs")) {
+				const convList = /** @type {LBBConv[]} */ (await reqDone(storeOf("convs").index("owner").getAll(owner)));
+				convs = new Map(convList.map((c) => [c.member, c]));
+				unreadTotal = convList.reduce((n, c) => n + (c.unread || 0), 0);
+			}
+			if (!panel) return;
+			nameGroups = buildNameGroups(withLive(sessions));
+			renderTab();
+			renderNav();
+			renderList();
+			if (section === "profiles") renderDetail();
+		}
+		/**
+		 * A profile was saved: the open window's copy follows (when it's this account's)
+		 * @param {LBBProfile} rec
+		 */
+		function recordChanged(rec) {
+			if (panel && rec.owner === me()) records.set(rec.member, rec);
 		}
 
 		// A short message shown in the status line for a while (import results)
@@ -3113,7 +3152,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			if (c && c.unread) {
 				c.unread = 0;
 				await reqDone(storeOf("convs", "readwrite").put(c));
-				refreshSoon();
+				refreshSoon("convs");
 				refreshBadge().catch((err) => console.warn(TAG, err));
 			}
 		}
@@ -3295,7 +3334,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 				cv.last = rec;
 				if (atBottom || rec.dir === "out") listEl.scrollTop = listEl.scrollHeight;
 			}
-			refreshSoon();
+			refreshSoon("convs");
 		}
 
 		// ----- friend groups (meta store "groups": { groups: [{ id, name, color }], members: { [member]: [groupId] } }) -----
@@ -4431,14 +4470,14 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 				rv.sessionIds.add(s.id);
 				appendItems(rv, [joinMarker(s)]);
 			}
-			refreshSoon();
+			refreshSoon("sessions");
 		}
 
 		/** @param {LBBSession} s */
 		function onSessionClosed(s) {
 			const rv = viewingRoom(roomKey(s));
 			if (rv && rv.sessionIds.has(s.id)) appendItems(rv, [endMarker(s)]);
-			refreshSoon();
+			refreshSoon("sessions");
 		}
 
 		/** @param {LBBLine[]} batch */
@@ -4452,7 +4491,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 				rv.people = peopleOf([...rv.visits.filter((v) => v.id !== cur.id), cur]);
 				appendItems(rv, batch);
 			}
-			if (section === "rooms") refreshSoon();
+			if (section === "rooms") refreshSoon("view");
 		}
 
 		/**
@@ -5948,6 +5987,7 @@ Not in the add-on directory: opens a GitHub search.`;
 			open,
 			close,
 			refreshSoon,
+			recordChanged,
 			refreshBadge,
 			syncTabVisibility,
 			isViewingConv,
