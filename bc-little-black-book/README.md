@@ -69,9 +69,14 @@ it appeared in the chat log.
   latest name seen is the one shown.
 - **Room changes** (description or settings edits, with who made them when the server says) are
   logged as their own line type, including "Changed since your last visit" when you rejoin.
+- **Items on you**: when someone else puts on, takes off, swaps, locks, unlocks, recolours or adjusts
+  a restraint or piece of clothing on you (one item, or your whole outfit from their wardrobe), it is
+  logged with who did it, e.g. "On you, by Sky: put on Leather Cuffs (Arms); locked Leather Cuffs with
+  Owner Padlock". Taken from the game's own item updates while your tab is open; your own changes are
+  not logged. Can be turned off in Settings → Recording.
 - Names are bold and coloured per person (their label colour, or a stable colour if theirs is the
   default white); click one to open their profile.
-- Filters (Chat, Emote, Whisper, Action, Activity, Room changes, System), find-in-room, and
+- Filters (Chat, Emote, Whisper, Action, Activity, Room changes, Items on you, System), find-in-room, and
   **Search messages** across every room log and conversation.
 - While you're in the room, its log shows **In the room now**: everyone there, each a link to their profile; hover a name to see them as the room shows them right now (the picture opens below the name).
 - Export a room's log as TXT, HTML or JSON. **Purge log** deletes a room's whole log (while you're in the room it keeps logging into an empty log), or delete a single visit.
@@ -96,7 +101,7 @@ last time you shared a room.
 | Hidden `ChatRoomMessage`s | add-ons broadcast in the room | last message per add-on message type |
 | `AccountQuery OnlineFriends` | every 5 min (30 s with the window open), Refresh | which friends are online and in which room; when each was last online, came online and went offline |
 
-Tabs: Overview, Description, Appearance (applied items and outfit, locks, crafted-by), Crafts
+Tabs: Overview, Description, Appearance (applied items and outfit, locks, crafted-by; on your own profile, who put each item on you and who locked it, when seen), Crafts
 (properties with the game's own descriptions), Room (current room lookup and last shared room),
 Shared settings, Mod messages, Raw. Private notes per person are saved automatically.
 

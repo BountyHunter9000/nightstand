@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.3.9", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.4.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -258,6 +258,7 @@
 		// recording
 		logRooms: true, // room visits and every chat line in them
 		logRoomChanges: true, // room description/settings edits as log lines
+		logWornChanges: true, // other people changing your items and clothes, as log lines
 		logChats: true, // beep and whisper history
 		captureProfiles: true, // snapshots of people you share a room with
 		refreshAppearance: true, // keep their items current as they change during the visit
@@ -714,6 +715,91 @@
 				text: `${prefix}${who ? ` by ${who}` : ""}: ${c}`,
 			});
 		}
+		if (!lineFlushTimer) lineFlushTimer = setTimeout(flushLines, 500);
+	}
+
+	// ---------- who changed what on you ----------
+	// Someone else changing your items or clothes arrives as ChatRoomSyncItem (one item) or ChatRoomSyncSingle /
+	// ChatRoomSyncCharacter (your whole look: their wardrobe, a BCX outfit), naming who did it. The listener runs
+	// before the game applies it: take what you wear now, and compare once the game is done. Each change becomes an
+	// "Items" line in the room's log, and who put each item on you is kept for your profile's Appearance tab.
+	// Your own changes never arrive this way, so they're never logged.
+	/** @typedef {{ name: string, color: string, lock: string, props: string }} LBBWornPiece */
+	/** @typedef {{ by: number, name: string, at: number, asset: string, lockBy?: number, lockName?: string, lockAt?: number }} LBBWornBy */
+	/** @returns {Map<AssetGroupName, LBBWornPiece>} */
+	function wornNow() {
+		/** @type {Map<AssetGroupName, LBBWornPiece>} */
+		const m = new Map();
+		for (const a of (typeof Player !== "undefined" && Player.Appearance) || []) {
+			const g = a?.Asset?.Group?.Name;
+			if (!g) continue;
+			// expressions and lock timers change on their own; they aren't anyone's doing
+			const rest = { ...a.Property };
+			for (const k of ["LockedBy", "LockMemberNumber", "RemoveTimer", "Expression"]) delete rest[/** @type {keyof ItemProperties} */ (k)];
+			m.set(g, { name: a.Asset.Name, color: JSON.stringify(a.Color ?? null), lock: a.Property?.LockedBy || "", props: JSON.stringify(rest) });
+		}
+		return m;
+	}
+
+	/** @type {Record<string, LBBWornBy>} */
+	let wornBy = {};
+	/** @type {number | null} */
+	let wornByFor = null;
+	function loadWornBy() {
+		const owner = me();
+		wornByFor = owner;
+		withDb(() => {
+			reqDone(storeOf("meta").get("wornBy"))
+				.then((r) => owner === me() && (wornBy = r?.map || {}))
+				.catch(() => (wornByFor = null));
+		});
+	}
+
+	/**
+	 * @param {unknown} source who made the change
+	 * @param {Map<AssetGroupName, LBBWornPiece>} before
+	 */
+	function noteWornChange(source, before) {
+		if (typeof source !== "number" || !Number.isInteger(source) || source <= 0 || source === me()) return;
+		const after = wornNow();
+		const fam = Player.AssetFamily;
+		const who = nameOf(source);
+		const now = Date.now();
+		/** @type {string[]} */
+		const changes = [];
+		for (const g of new Set([...before.keys(), ...after.keys()])) {
+			const b = before.get(g);
+			const a = after.get(g);
+			const slot = groupLabel(fam, g);
+			if (!a) {
+				if (b) changes.push(`took off ${assetLabel(fam, g, b.name)} (${slot})`);
+				delete wornBy[g];
+				continue;
+			}
+			const item = assetLabel(fam, g, a.name);
+			if (!b || b.name !== a.name) {
+				changes.push(b ? `swapped ${assetLabel(fam, g, b.name)} for ${item} (${slot})` : `put on ${item} (${slot})`);
+				wornBy[g] = { by: source, name: who, at: now, asset: a.name };
+			} else {
+				if (b.color !== a.color) changes.push(`recoloured ${item}`);
+				if (b.props !== a.props) changes.push(`changed ${item}'s settings`);
+			}
+			if (a.lock && a.lock !== b?.lock) {
+				changes.push(`locked ${item} with ${lockLabel(fam, a.lock)}`);
+				const prev = wornBy[g]?.asset === a.name ? wornBy[g] : null;
+				wornBy[g] = { ...(prev || { by: 0, name: "", at: 0, asset: a.name }), lockBy: source, lockName: who, lockAt: now };
+			} else if (!a.lock && b?.lock && b.name === a.name) {
+				changes.push(`unlocked ${item}`);
+				if (wornBy[g]) wornBy[g] = { by: wornBy[g].by, name: wornBy[g].name, at: wornBy[g].at, asset: wornBy[g].asset };
+			}
+		}
+		if (!changes.length) return;
+		const map = { ...wornBy };
+		withDb(() => storeOf("meta", "readwrite").put({ key: "wornBy", map }));
+		ui.onWornChanged();
+		if (!prefs.logWornChanges || !session || session.closed) return;
+		const shown = changes.length > 12 ? [...changes.slice(0, 12), `and ${changes.length - 12} more`] : changes;
+		lineQueue.push({ session: session.id, owner: session.owner, ts: now, type: "Items", sender: source, senderName: who, text: `On you, by ${who}: ${shown.join("; ")}` });
 		if (!lineFlushTimer) lineFlushTimer = setTimeout(flushLines, 500);
 	}
 
@@ -1647,6 +1733,20 @@
 			if (event === "ChatRoomSync" || event === "ChatRoomSyncMemberJoin") setTimeout(deliverOutbox, 1000);
 			if (event === "ChatRoomSync" || event === "ChatRoomSyncRoomProperties") rememberRoom(data);
 			if (event === "ChatRoomSyncItem") refreshAppearanceSoon(data.Item?.Target);
+			const mineItem = event === "ChatRoomSyncItem" && data.Item?.Target === me();
+			const mineAll = (event === "ChatRoomSyncSingle" || event === "ChatRoomSyncCharacter") && data.Character?.MemberNumber === me();
+			if (mineItem || mineAll) {
+				const before = wornNow();
+				const source = mineItem ? data.Source : data.SourceMemberNumber;
+				// the game applies it right after this listener; compare once it has
+				setTimeout(() => {
+					try {
+						noteWornChange(source, before);
+					} catch (err) {
+						console.warn(TAG, err);
+					}
+				}, 0);
+			}
 			if (FULL_SYNC_EVENTS.has(event)) {
 				const chars = Array.isArray(data.Character) ? data.Character : [data.Character];
 				for (const c of chars) captureCharacter(c);
@@ -2272,6 +2372,7 @@ a.fm-chip-link{color:var(--bcd-text,#eee);text-decoration:none;cursor:pointer}a.
 .fm-line.t-Emote,.fm-line.t-Action,.fm-line.t-Activity{color:var(--bcd-accent,#c9a8ff);font-style:italic}
 .fm-line.t-Whisper{color:#8fd3ff}.fm-line.t-LocalMessage,.fm-line.t-ServerMessage,.fm-line.t-Other{color:#999}
 .fm-line.t-RoomChange{color:#7fd1b9;background:#7fd1b912;border-left:2px solid #7fd1b9;padding-left:6px;margin:3px 0}
+.fm-line.t-Items{color:#f0a6c8;background:#f0a6c812;border-left:2px solid #f0a6c8;padding-left:6px;margin:3px 0}
 .fm-star{cursor:pointer;color:#888;font-size:15px;line-height:1;flex:none}
 .fm-star:hover,.fm-star.on{color:#ffcc4d}
 .fm-bell{cursor:pointer;font-size:13px;line-height:1;flex:none;opacity:.45;filter:grayscale(1)}
@@ -2328,6 +2429,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 		["Action", ["Action"]],
 		["Activity", ["Activity"]],
 		["Room changes", ["RoomChange"]],
+		["Items on you", ["Items"]],
 		["System", ["LocalMessage", "ServerMessage", "Other"]],
 	];
 
@@ -3816,6 +3918,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 					h("h3", {}, "Recording"),
 					toggle("logRooms", "Room chat logs", "Every room you enter: its settings, who was there, and every chat line."),
 					toggle("logRoomChanges", "Room setting and description changes", "Logged as lines in the room's log.", { sub: true, off: prefs.logRooms ? null : "Needs room chat logs." }),
+					toggle("logWornChanges", "Changes to your items and clothes", "Who put on, took off, locked or changed what on you, logged as lines in the room's log.", { sub: true, off: prefs.logRooms ? null : "Needs room chat logs." }),
 					toggle("logChats", "Beep and whisper history", "Chats keeps working for sending, but nothing new is saved or counted as unread."),
 					toggle("captureProfiles", "Profile snapshots", "Saves the profile, outfit and crafts of people you share a room with, for looking up later."),
 					toggle("refreshAppearance", "Keep their items up to date during the visit", "Re-saves someone's outfit when items are put on or changed.", { sub: true, off: prefs.captureProfiles ? null : "Needs profile snapshots." }),
@@ -4650,6 +4753,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 .t-Whisper{color:#8fd3ff}.t-LocalMessage,.t-ServerMessage,.t-Other{color:#999}
 .sep{color:#ffb86b;text-align:center;font-size:12px;margin:10px 0 4px;border-top:1px dashed #5a4570;padding-top:4px}
 .t-RoomChange{color:#7fd1b9;border-left:2px solid #7fd1b9;padding-left:6px;margin:3px 0}
+.t-Items{color:#f0a6c8;border-left:2px solid #f0a6c8;padding-left:6px;margin:3px 0}
 .fm-name{font-weight:700;font-style:normal}
 </style></head><body><header>${header.map(escapeHtml).join("\n")}</header>${rows}</body></html>`;
 			download(`${base}.html`, html, "text/html");
@@ -4992,6 +5096,17 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 							effectChips(craft.Effects)
 						);
 					};
+					const self = rec.member === me();
+					const byCell = (/** @type {any} */ a) => {
+						const w = wornBy[a.Group];
+						if (!w || w.asset !== a.Name) return h("span", { class: "fm-muted" }, "—");
+						return h(
+							"div",
+							{},
+							w.by ? h("div", {}, `${w.name} · ${fmtDate(w.at)}`) : null,
+							w.lockBy ? h("div", { class: "fm-muted" }, `locked by ${w.lockName} · ${fmtDate(/** @type {number} */ (w.lockAt))}`) : null
+						);
+					};
 					const lockCell = (/** @type {any} */ a) => {
 						const p = a.Property || {};
 						if (!p.LockedBy) return "";
@@ -5009,7 +5124,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 								? h(
 									"table",
 									{},
-									h("tr", {}, h("th", {}, "Slot"), h("th", {}, "Item"), h("th", {}, "Colours"), h("th", {}, "Settings"), h("th", {}, "Lock"), h("th", {}, "Crafted"), canWearHere ? h("th", {}, "") : null),
+									h("tr", {}, h("th", {}, "Slot"), h("th", {}, "Item"), h("th", {}, "Colours"), h("th", {}, "Settings"), h("th", {}, "Lock"), h("th", {}, "Crafted"), self ? h("th", {}, "Put on by") : null, canWearHere ? h("th", {}, "") : null),
 									applied.map((/** @type {any} */ a) =>
 										h(
 											"tr",
@@ -5020,6 +5135,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 											h("td", {}, itemSettings(a)),
 											h("td", {}, lockCell(a)),
 											h("td", {}, craftCell(a)),
+											self ? h("td", {}, byCell(a)) : null,
 												canWearHere ? h("td", {}, (() => { const r = restraintPiece(a); return r ? wearButton(r) : ""; })()) : null
 										)
 									)
@@ -5031,7 +5147,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 								? h(
 									"table",
 									{},
-									h("tr", {}, h("th", {}, "Slot"), h("th", {}, "Item"), h("th", {}, "Colours"), h("th", {}, "Settings"), h("th", {}, "Crafted"), canWearHere ? h("th", {}, "") : null),
+									h("tr", {}, h("th", {}, "Slot"), h("th", {}, "Item"), h("th", {}, "Colours"), h("th", {}, "Settings"), h("th", {}, "Crafted"), self ? h("th", {}, "Put on by") : null, canWearHere ? h("th", {}, "") : null),
 									outfit.map((/** @type {any} */ a) =>
 										h(
 											"tr",
@@ -5041,6 +5157,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 											h("td", {}, colorSwatches(a.Color) || h("span", { class: "fm-muted" }, "default")),
 											h("td", {}, itemSettings(a)),
 											h("td", {}, craftCell(a)),
+											self ? h("td", {}, byCell(a)) : null,
 												canWearHere ? h("td", {}, wearButton(a)) : null
 										)
 									)
@@ -6138,6 +6255,8 @@ Not in the add-on directory: opens a GitHub search.`;
 			onRoomRenamed,
 			onOutboxChanged,
 			onDataCleared,
+			// your own Appearance tab shows who put each item on: redraw it when that changes
+			onWornChanged: () => panel && selected === me() && detailTab === "Appearance" && refreshSoon("view"),
 			isOpen: () => !!panel,
 		};
 	})();
@@ -6169,6 +6288,7 @@ Not in the add-on directory: opens a GitHub search.`;
 			requestOnlineFriends();
 		}
 		if (bellsFor !== me()) loadBells();
+		if (wornByFor !== me()) loadWornBy();
 		if (modCompactFor !== me()) compactModMessages().catch(() => {});
 		// While anything is queued, or a friend is flagged 🔔, check who's online every minute
 		if (((outbox.length && prefs.outboxAutoSend) || watchedOnline()) && Date.now() - lastOutboxPoll > OUTBOX_POLL_MS) {
