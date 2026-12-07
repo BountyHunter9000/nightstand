@@ -155,6 +155,7 @@
       "global": "SmoothRoom",
       "prefix": "sr-v",
       "versions": [
+        "0.1.1",
         "0.1.0"
       ],
       "beta": []
