@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.4.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.4.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -266,6 +266,7 @@
 		// storage: days to keep, 0 = forever
 		roomLogDays: 0,
 		chatDays: 0,
+		profileDays: 7, // cached profiles of people you haven't seen in this long go, unless kept (see keepProfile)
 		// messaging
 		outboxAutoSend: true,
 		syncGameRead: true, // reading a chat here also marks its beeps read in the game's friend list
@@ -313,7 +314,7 @@
 		prefs[key] = value;
 		savePrefs();
 		applyPrefs();
-		if (key === "roomLogDays" || key === "chatDays") pruneOldData().catch((err) => console.warn(TAG, err));
+		if (key === "roomLogDays" || key === "chatDays" || key === "profileDays") pruneOldData().catch((err) => console.warn(TAG, err));
 		if (key === "outboxAutoSend" && value) deliverOutbox().catch((err) => console.warn(TAG, err));
 	}
 
@@ -1334,13 +1335,34 @@
 				await txDone(t);
 				removed += keys.length;
 			}
-			if (removed) {
-				console.log(TAG, `removed ${removed} logged messages past their retention`);
-				ui.refreshSoon();
-			}
+			const profilesRemoved = prefs.profileDays > 0 ? await pruneOldProfiles(owner) : 0;
+			if (removed) console.log(TAG, `removed ${removed} logged messages past their retention`);
+			if (profilesRemoved) console.log(TAG, `removed ${profilesRemoved} cached profiles not seen in ${prefs.profileDays} days`);
+			if (removed || profilesRemoved) ui.refreshSoon();
 		} catch (e) {
 			console.warn(TAG, "cleanup failed", e);
 		}
+	}
+
+	// Cached profiles of people you haven't shared a room with lately. Kept however old: friends, ☆ favourites, anyone
+	// with a 🔔, a note or a friend group, your owner and lovers, and you. Those go only with Clear profiles.
+	/** @param {number} owner */
+	async function pruneOldProfiles(owner) {
+		// the friend list arrives with the login; without it everyone would look like a stranger
+		if (typeof Player === "undefined" || !Array.isArray(Player.FriendList) || owner !== me()) return 0;
+		const keep = new Set([owner, ...Player.FriendList]);
+		if (Player.Ownership?.MemberNumber) keep.add(Player.Ownership.MemberNumber);
+		for (const l of Player.Lovership || []) if (l.MemberNumber) keep.add(l.MemberNumber);
+		const groups = (await reqDone(storeOf("meta").get("groups")))?.members || {};
+		const cutoff = Date.now() - prefs.profileDays * DAY_MS;
+		const old = (await dbAllForOwner(owner)).filter(
+			(r) => (r.lastSeen || 0) < cutoff && !keep.has(r.member) && !r.fav && !r.notifyOnline && !r.note && !groups[String(r.member)]?.length
+		);
+		if (!old.length) return 0;
+		const t = openDb().transaction("profiles", "readwrite");
+		for (const r of old) t.objectStore("profiles").delete(r.key);
+		await txDone(t);
+		return old.length;
 	}
 
 	/** @type {Record<string, string[]>} */
@@ -3927,7 +3949,12 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 					h("h3", {}, "Storage"),
 					retention("roomLogDays", "Keep room logs for"),
 					retention("chatDays", "Keep beeps and whispers for"),
-					h("div", { class: "fm-muted fm-set-hint", style: "margin-left:0" }, "Older entries are removed automatically (checked at login and every few hours). Pinned and unread chats are kept."),
+					retention("profileDays", "Keep cached profiles for"),
+					h(
+						"div",
+						{ class: "fm-muted fm-set-hint", style: "margin-left:0" },
+						"Older entries are removed automatically (checked at login and every few hours). Pinned and unread chats are kept. Profiles count from when you last shared a room; friends, ☆ favourites, anyone with a 🔔, a note or a group, and your owner and lovers are always kept."
+					),
 					statsEl,
 					siteEl,
 					h("div", { class: "fm-set-btns" },
@@ -6296,7 +6323,7 @@ Not in the add-on directory: opens a GitHub search.`;
 			requestOnlineFriends();
 		}
 		// Retention cleanup a minute after login, then every 6 hours
-		if ((prefs.roomLogDays > 0 || prefs.chatDays > 0) && !pruneArmed && Date.now() - lastPrune > 6 * 3_600_000)
+		if ((prefs.roomLogDays > 0 || prefs.chatDays > 0 || prefs.profileDays > 0) && !pruneArmed && Date.now() - lastPrune > 6 * 3_600_000)
 			pruneArmed = setTimeout(() => ((pruneArmed = undefined), pruneOldData()), lastPrune ? 0 : 60_000);
 		watchChatLog();
 		// Lines drawn before the session existed (page reload, script start) were skipped; pick them up once it does

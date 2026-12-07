@@ -163,7 +163,10 @@ Per account, saved with that account's data.
   history, profile snapshots (and keeping their items current during a visit), add-on messages.
   Turning one off stops new data being saved; what's saved stays until you clear it.
 - **Storage**: keep room logs and chats forever or for 7 days to 1 year (older entries are removed at
-  login and every few hours; pinned and unread chats are kept), counts of what's saved, **Clear**
+  login and every few hours; pinned and unread chats are kept). Cached profiles are kept for 7 days
+  by default (counted from when you last shared a room; forever to 1 year): friends, ☆ favourites,
+  anyone with a 🔔, a note or a friend group, and your owner and lovers are always kept until you
+  clear profiles yourself. Also: counts of what's saved, **Clear**
   room logs / chat history / profiles, **Export everything** (one JSON file of every store), and
   **Delete everything** (settings are kept).
 - **Messages**: automatic outbox delivery (off = queued messages wait for **Send now**), marking beeps
