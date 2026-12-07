@@ -154,7 +154,9 @@
       "path": "bc-smooth-room/smooth-room.js",
       "global": "SmoothRoom",
       "prefix": "sr-v",
-      "versions": [],
+      "versions": [
+        "0.1.0"
+      ],
       "beta": []
     }
   ],
