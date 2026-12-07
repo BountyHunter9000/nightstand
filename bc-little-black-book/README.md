@@ -213,6 +213,11 @@ browser only. Separate databases mean tabs logged into different accounts never 
 The first time an account logs in, its records are copied from the pre-0.3 shared `FriendMgr`
 database (which is only read).
 
+The lists read a small summary of each profile (name, when you last met, ☆/🔔/note, add-ons), kept
+next to the full profiles; a full profile (outfit, description, settings, add-on messages) is read only
+when you open it. The summaries are built once from the full profiles the first time 1.5.0 runs (a few
+seconds for a big book), and rebuilt if the two ever disagree.
+
 ## Console
 
 `BlackBook.open(member, "profiles" | "chats")`, `BlackBook.get(member)`, `BlackBook.all()`,

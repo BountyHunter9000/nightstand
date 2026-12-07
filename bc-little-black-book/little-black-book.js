@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.4.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.5.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -50,7 +50,7 @@
 	// ---------- storage (one IndexedDB database per account, opened after login) ----------
 	// Separate databases mean tabs logged into different accounts never block each other's upgrades.
 
-	const DB_VERSION = 1;
+	const DB_VERSION = 2;
 	const DB_PREFIX = "BlackBook-"; // one database per account: BlackBook-<member number>
 	const OLD_DB_PREFIX = "FriendMgr-"; // the same data from before the rename, moved over once (see migrateOldDb)
 	const me = () => Player.MemberNumber;
@@ -107,6 +107,9 @@
 					d.createObjectStore("convs", { keyPath: "key" }).createIndex("owner", "owner");
 					d.createObjectStore("meta", { keyPath: "key" });
 				}
+				// 2: a small summary of each profile (name, when seen, ☆/🔔/note, add-ons) for the lists. The full
+				// profiles are tens of MB in a big book; the window reads those one at a time, when one is opened.
+				if (e.oldVersion < 2) d.createObjectStore("profileIndex", { keyPath: "key" }).createIndex("owner", "owner");
 			};
 			// Only another tab on this same account running an older version can block us; say so instead of silently waiting
 			req.onblocked = () => {
@@ -361,8 +364,69 @@
 	 * @returns {Promise<LBBProfile | undefined>}
 	 */
 	const dbGet = (key) => tx("readonly", (s) => s.get(key));
-	const dbPut = (/** @type {LBBProfile} */ rec) => tx("readwrite", (s) => s.put(rec));
-	const dbDelete = (/** @type {string} */ key) => tx("readwrite", (s) => s.delete(key));
+	/**
+	 * A profile and its summary are written together
+	 * @param {IDBTransactionMode} mode
+	 * @param {(profiles: IDBObjectStore, index: IDBObjectStore) => void} fn
+	 */
+	const profileTx = async (mode, fn) => {
+		const d = await ensureDb();
+		const t = d.transaction(["profiles", "profileIndex"], mode);
+		fn(t.objectStore("profiles"), t.objectStore("profileIndex"));
+		await txDone(t);
+	};
+	const dbPut = (/** @type {LBBProfile} */ rec) => profileTx("readwrite", (p, i) => (p.put(rec), i.put(profileSummary(rec))));
+	const dbDelete = (/** @type {string} */ key) => profileTx("readwrite", (p, i) => (p.delete(key), i.delete(key)));
+
+	// The lists only need a few fields of each profile: keep those apart, so opening the window doesn't read every
+	// profile's outfit, description, settings and add-on messages
+	/**
+	 * @param {LBBProfile} rec
+	 * @returns {LBBProfile}
+	 */
+	function profileSummary(rec) {
+		const { data, modMessages: _m, ...rest } = rec;
+		const addons = detectAddons(rec)
+			.filter((a) => !a.name.startsWith("Unknown"))
+			.map((a) => (a.version ? `${a.name} ${a.version}` : a.name));
+		return {
+			...rest,
+			modMessages: {},
+			summary: true,
+			addons,
+			data: data
+				? { Name: data.Name, Nickname: data.Nickname, LabelColor: data.LabelColor, OnlineSharedSettings: { AllowFullWardrobeAccess: !!data.OnlineSharedSettings?.AllowFullWardrobeAccess } }
+				: undefined,
+		};
+	}
+
+	// The summaries for this account; rebuilt from the full profiles once (first run of this version), and again if the
+	// two ever disagree on how many there are
+	/**
+	 * @param {number} owner
+	 * @returns {Promise<LBBProfile[]>}
+	 */
+	async function dbIndexForOwner(owner) {
+		const d = await ensureDb();
+		const count = (/** @type {string} */ name) => reqDone(d.transaction(name).objectStore(name).index("owner").count(owner));
+		const [full, small] = await Promise.all([count("profiles"), count("profileIndex")]);
+		if (full !== small) {
+			const started = Date.now();
+			const t = d.transaction(["profiles", "profileIndex"], "readwrite");
+			const index = t.objectStore("profileIndex");
+			index.clear();
+			const cur = t.objectStore("profiles").openCursor();
+			cur.onsuccess = () => {
+				const c = cur.result;
+				if (!c) return;
+				index.put(profileSummary(c.value));
+				c.continue();
+			};
+			await txDone(t);
+			console.log(TAG, `profile list index built: ${full} profiles in ${Date.now() - started} ms`);
+		}
+		return reqDone(d.transaction("profileIndex").objectStore("profileIndex").index("owner").getAll(owner));
+	}
 	/**
 	 * @param {number} owner
 	 * @returns {Promise<LBBProfile[]>}
@@ -1039,7 +1103,7 @@
 	function loadBells() {
 		const owner = me();
 		bellsFor = owner;
-		dbAllForOwner(owner)
+		dbIndexForOwner(owner)
 			.then((all) => owner === me() && (bells = new Set(all.filter((r) => r.notifyOnline).map((r) => r.member))))
 			.catch(() => (bellsFor = null));
 	}
@@ -1355,12 +1419,15 @@
 		for (const l of Player.Lovership || []) if (l.MemberNumber) keep.add(l.MemberNumber);
 		const groups = (await reqDone(storeOf("meta").get("groups")))?.members || {};
 		const cutoff = Date.now() - prefs.profileDays * DAY_MS;
-		const old = (await dbAllForOwner(owner)).filter(
+		const old = (await dbIndexForOwner(owner)).filter(
 			(r) => (r.lastSeen || 0) < cutoff && !keep.has(r.member) && !r.fav && !r.notifyOnline && !r.note && !groups[String(r.member)]?.length
 		);
 		if (!old.length) return 0;
-		const t = openDb().transaction("profiles", "readwrite");
-		for (const r of old) t.objectStore("profiles").delete(r.key);
+		const t = openDb().transaction(["profiles", "profileIndex"], "readwrite");
+		for (const r of old) {
+			t.objectStore("profiles").delete(r.key);
+			t.objectStore("profileIndex").delete(r.key);
+		}
 		await txDone(t);
 		return old.length;
 	}
@@ -1369,7 +1436,7 @@
 	const DATA_KINDS = {
 		rooms: ["sessions", "roomMsgs"],
 		chats: ["dms", "convs"],
-		profiles: ["profiles"],
+		profiles: ["profiles", "profileIndex"],
 	};
 
 	// Row counts per kind of data for this account, plus what the browser says this site uses in total
@@ -1405,7 +1472,7 @@
 	async function clearData(kind) {
 		await ensureDb();
 		flushLines();
-		const names = kind === "all" ? ["sessions", "roomMsgs", "dms", "convs", "profiles", "meta"] : DATA_KINDS[kind];
+		const names = kind === "all" ? ["sessions", "roomMsgs", "dms", "convs", "profiles", "profileIndex", "meta"] : DATA_KINDS[kind];
 		const t = openDb().transaction(names, "readwrite");
 		for (const n of names) t.objectStore(n).clear();
 		if (kind === "all") {
@@ -2826,7 +2893,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 			await ensureDb();
 			const owner = me();
 			const [all, convList, sessionList, favs, outfitRecs] = await Promise.all([
-				dbAllForOwner(owner),
+				dbIndexForOwner(owner),
 				reqDone(storeOf("convs").index("owner").getAll(owner)),
 				reqDone(storeOf("sessions").index("owner").getAll(owner)),
 				reqDone(storeOf("meta").get("favRooms")),
@@ -2891,7 +2958,37 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 		 * @param {LBBProfile} rec
 		 */
 		function recordChanged(rec) {
-			if (panel && rec.owner === me()) records.set(rec.member, rec);
+			if (!panel || rec.owner !== me()) return;
+			records.set(rec.member, profileSummary(rec));
+			if (fullProfiles.has(rec.member)) fullProfiles.set(rec.member, rec);
+		}
+
+		// Full profiles, read when one is opened; the last few are kept for going back and forth
+		/** @type {Map<number, LBBProfile>} */
+		const fullProfiles = new Map();
+		/** @type {Set<number>} */
+		const fullLoading = new Set();
+		/** @param {number} member */
+		function fullProfile(member) {
+			const rec = fullProfiles.get(member);
+			if (rec) {
+				fullProfiles.delete(member);
+				fullProfiles.set(member, rec);
+				return rec;
+			}
+			if (!fullLoading.has(member) && records.has(member)) {
+				fullLoading.add(member);
+				dbGet(keyFor(member))
+					.then((r) => {
+						if (!r) return;
+						fullProfiles.set(member, r);
+						while (fullProfiles.size > 20) fullProfiles.delete(/** @type {number} */ (fullProfiles.keys().next().value));
+						if (selected === member) renderDetail();
+					})
+					.catch((err) => console.warn(TAG, err))
+					.finally(() => fullLoading.delete(member));
+			}
+			return null;
 		}
 
 		// A short message shown in the status line for a while (import results)
@@ -5015,7 +5112,8 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 				return;
 			}
 			const who = selected;
-			const rec = who === me() ? liveSelfRecord() : records.get(who);
+			const full = who === me() ? liveSelfRecord() : fullProfile(who);
+			const rec = full || records.get(who);
 			const d = rec?.data;
 			const online = onlineFriends.get(selected);
 			const name = rec?.nickname || rec?.name || friendNameOf(selected) || "(unknown)";
@@ -5054,7 +5152,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 				),
 				note,
 				h("div", { id: "fm-tabs" }, TABS.map((t) => h("button", { class: t === detailTab ? "act" : "", onclick: () => ((detailTab = t), renderDetail()) }, t))),
-				renderProfileTab(detailTab, /** @type {LBBProfile} */ (rec)) || ""
+				full || !rec ? renderProfileTab(detailTab, /** @type {LBBProfile} */ (rec)) || "" : h("p", { class: "fm-muted" }, "Loading profile…")
 			);
 		}
 
@@ -6054,9 +6152,8 @@ Not in the add-on directory: opens a GitHub search.`;
 
 		/** @param {number} member */
 		function addonSummary(member) {
-			const rec = records.get(member);
-			const list = rec ? detectAddons(rec).filter((a) => !a.name.startsWith("Unknown")) : [];
-			return list.length ? `Add-ons: ${list.map((a) => (a.version ? `${a.name} ${a.version}` : a.name)).join(", ")}` : "No add-ons detected";
+			const list = records.get(member)?.addons || [];
+			return list.length ? `Add-ons: ${list.join(", ")}` : "No add-ons detected";
 		}
 
 		/** @param {Record<string, unknown> | null | undefined} effects */
