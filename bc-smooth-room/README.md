@@ -7,7 +7,7 @@ shields) make the game rebuild that person's whole picture as often as the item 
 several animated people in a room, that's most of them, every frame: the tab can drop to a few frames a second and
 be disconnected by the server for not answering.
 
-Smooth Room lets animated people be redrawn **at most once a second** (by default) in your tab. Animations step
+Smooth Room lets animated people be redrawn **at most twice a second** (by default) in your tab. Animations step
 instead of flowing, and everything else stays as it was:
 
 - items still show at once when they're put on, taken off or changed;

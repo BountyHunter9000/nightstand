@@ -4,17 +4,17 @@
 // Animated items (blinking lights, moving parts, add-on effects) make the game rebuild that person's whole picture
 // as often as the item asks, often every frame. In a busy room that's most people, every frame, and the tab slows to
 // a crawl (and can be dropped by the server). This sets a floor on how often animated people are rebuilt in this
-// tab, through the game's own refresh-rate request. Nothing changes for anyone else, and items still update at once
+// tab (twice a second by default), through the game's own refresh-rate request. Nothing changes for anyone else, and items still update at once
 // when they're put on or changed.
 "use strict";
 
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_SmoothRoom", fullName: "Nightstand: Smooth Room", version: "0.1.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-smooth-room" };
+	const MOD_INFO = { name: "NS_SmoothRoom", fullName: "Nightstand: Smooth Room", version: "0.1.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-smooth-room" };
 	const TAG = "[SmoothRoom]";
 	const KEY = "SmoothRoom.floor";
-	const DEFAULT_FLOOR = 1000;
+	const DEFAULT_FLOOR = 500;
 	/** @type {[number, string][]} the choices for /smoothroom: ms between rebuilds, and how it reads */
 	const CHOICES = [
 		[0, "off"],

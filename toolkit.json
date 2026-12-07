@@ -150,7 +150,7 @@
       "id": "sr",
       "name": "Smooth Room",
       "icon": "🎞",
-      "about": "Keeps busy rooms smooth: animated people redrawn at most once a second",
+      "about": "Keeps busy rooms smooth: animated people redrawn at most twice a second",
       "path": "bc-smooth-room/smooth-room.js",
       "global": "SmoothRoom",
       "prefix": "sr-v",
