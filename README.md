@@ -18,6 +18,7 @@ one script; see [Installing](#installing))
 | 🔔 [Quiet](bc-quiet/README.md) | Mute or unmute every game notification in one tab with a click on the dock; it stays muted until you turn it back on. `/quiet` |
 | 🎚 [Held Remote](bc-held-remote/README.md) | A Vibe Remote someone else left in your hand works on your own vibrators while your arms are tied, still within your owner's and BCX's remote rules. Off until you switch it on. `/heldremote` |
 | 🔧 [Game Fixes](bc-vibe-fix/README.md) | Stopgaps for bugs in R134 itself: vibrators that never turn down (Off and lower levels, and Escalate starting over, work again), and picked locks that stay locked. No settings. |
+| 🎞 [Smooth Room](bc-smooth-room/README.md) | Keeps busy rooms smooth: people with animated items are redrawn at most once a second in your tab (adjustable), instead of every frame. Nothing changes for anyone else. `/smoothroom` |
 
 The [dock](bc-dock/README.md) comes with Nightstand: a rail of tabs with
 themes, opacity and position settings (its ⚙ tab). It also puts the character's name in the browser tab

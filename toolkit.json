@@ -145,6 +145,17 @@
       "beta": [
         "0.2.1-beta.1"
       ]
+    },
+    {
+      "id": "sr",
+      "name": "Smooth Room",
+      "icon": "🎞",
+      "about": "Keeps busy rooms smooth: animated people redrawn at most once a second",
+      "path": "bc-smooth-room/smooth-room.js",
+      "global": "SmoothRoom",
+      "prefix": "sr-v",
+      "versions": [],
+      "beta": []
     }
   ],
   "dock": "tk-v1.3.7",

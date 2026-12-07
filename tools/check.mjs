@@ -29,6 +29,7 @@ const ADDONS = {
 	"bc-quiet/quiet.js": "Quiet.js",
 	"bc-held-remote/held-remote.js": "HeldRemote.js",
 	"bc-vibe-fix/vibe-fix.js": "GameFixes.js",
+	"bc-smooth-room/smooth-room.js": "SmoothRoom.js",
 	"types/bc-toolkit.d.ts": "BCToolkit.d.ts",
 };
 

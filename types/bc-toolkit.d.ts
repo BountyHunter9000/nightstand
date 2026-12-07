@@ -94,6 +94,7 @@ interface Window {
 	Quiet?: BCToolkitAddon;
 	HeldRemote?: BCToolkitAddon;
 	VibeFix?: BCToolkitAddon;
+	SmoothRoom?: BCToolkitAddon;
 }
 
 /** The dock, once loaded (add-ons check window.BCDock first) */
