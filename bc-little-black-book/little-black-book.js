@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.6.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -2438,12 +2438,12 @@ a.fm-chip-link{color:var(--bcd-text,#eee);text-decoration:none;cursor:pointer}a.
 .fm-unusual{color:#ff8a8a;font-weight:600}
 .fm-with-preview{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
 /* The game's stylesheet stretches canvases, so pin the preview's size */
-#fm-panel canvas.fm-preview{width:220px!important;height:407px!important;max-width:none;flex:none;position:sticky;top:0;
+#fm-panel canvas.fm-preview{width:300px!important;height:555px!important;max-width:none;flex:none;position:sticky;top:0;cursor:zoom-in;
 	background:linear-gradient(#0000004d,#0000004d),rgb(var(--bcd-bg,27 22 34) / var(--bcd-opacity, 1));border:1px solid var(--bcd-line-soft,#3a2e47);border-radius:8px}
 .fm-preview-pair{display:flex;gap:8px;flex:none;position:sticky;top:0}
 .fm-preview-pair figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px}
 .fm-preview-pair figcaption{font-size:12px;color:#bbb}
-#fm-panel .fm-preview-pair canvas.fm-preview{position:static;width:180px!important;height:333px!important}
+#fm-panel .fm-preview-pair canvas.fm-preview{position:static;width:260px!important;height:481px!important}
 #fm-panel button.off{opacity:.45}
 .fm-swatch{display:inline-block;width:14px;height:14px;border:1px solid #0008;border-radius:3px;margin-right:3px;vertical-align:middle}
 .fm-swatch-def{background:repeating-linear-gradient(45deg,#4a4a4a 0 3px,#2a2a2a 3px 6px);border-color:#666}
@@ -5717,8 +5717,8 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		const PREVIEW_ID = "BlackBookPreview";
 		/** @type {Promise<void>[]} one queue per preview slot */
 		const previewChains = [];
-		// Finished preview drawings by look, newest last (about 0.7 MB each)
-		const PREVIEW_CACHE_MAX = 40;
+		// Finished preview drawings by look, newest last (about 2 MB each)
+		const PREVIEW_CACHE_MAX = 20;
 		/** @type {Map<string, HTMLCanvasElement>} */
 		const previewCache = new Map();
 
@@ -5792,7 +5792,9 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		 * @param {number} [slot] which preview character draws it; side-by-side previews use different ones
 		 */
 		function previewCanvas(bundle, family, slot = 0) {
-			const cv = h("canvas", { class: "fm-preview", width: 300, height: 555 });
+			// Drawn at the game's own scale (the body box is 500 px wide) so the enlarged view stays sharp
+			const cv = h("canvas", { class: "fm-preview", width: 540, height: 1000, title: "Click to enlarge" });
+			cv.addEventListener("click", () => zoomPreview(cv));
 			const key = `${family || "Female3DCG"}|${JSON.stringify(bundle)}`;
 			const hit = previewCache.get(key);
 			if (hit) {
@@ -5855,6 +5857,55 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 				if (previewCache.size <= PREVIEW_CACHE_MAX) break;
 				previewCache.delete(k);
 			}
+		}
+
+		/**
+		 * Full-size view of a preview (both, for a side-by-side pair). It keeps copying the small canvases, so
+		 * images still loading show up here too. Click or Escape closes it.
+		 * @param {HTMLCanvasElement} cv
+		 */
+		function zoomPreview(cv) {
+			const pair = cv.closest(".fm-preview-pair");
+			const sources = pair ? /** @type {HTMLCanvasElement[]} */ ([...pair.querySelectorAll("canvas.fm-preview")]) : [cv];
+			const caps = pair ? [...pair.querySelectorAll("figcaption")].map((f) => f.textContent ?? "") : [];
+			const overlay = document.createElement("div");
+			overlay.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483000;background:#000000d9;display:flex;align-items:center;justify-content:center;gap:24px;cursor:zoom-out;font:14px sans-serif;color:#ddd";
+			const copies = sources.map((src, i) => {
+				const c = document.createElement("canvas");
+				c.width = src.width;
+				c.height = src.height;
+				const hgt = `min(92vh, ${src.height}px, ${Math.floor(92 / sources.length / (src.width / src.height))}vw)`;
+				c.style.cssText = `all:initial;display:block;height:${hgt};width:auto;aspect-ratio:${src.width}/${src.height}`;
+				const fig = document.createElement("div");
+				fig.style.cssText = "all:initial;display:flex;flex-direction:column;align-items:center;gap:6px;font:14px sans-serif;color:#ddd";
+				fig.append(c);
+				if (caps[i]) fig.append(caps[i]);
+				overlay.append(fig);
+				return c;
+			});
+			const copy = () => sources.forEach((src, i) => {
+				const ctx = copies[i].getContext("2d");
+				if (!ctx) return;
+				ctx.clearRect(0, 0, copies[i].width, copies[i].height);
+				ctx.drawImage(src, 0, 0);
+			});
+			copy();
+			const timer = setInterval(copy, 300);
+			/** @param {KeyboardEvent} e */
+			const onKey = (e) => {
+				if (e.key !== "Escape") return;
+				e.stopPropagation();
+				e.preventDefault();
+				closeZoom();
+			};
+			const closeZoom = () => {
+				clearInterval(timer);
+				window.removeEventListener("keydown", onKey, true);
+				overlay.remove();
+			};
+			overlay.addEventListener("click", closeZoom);
+			window.addEventListener("keydown", onKey, true);
+			document.body.append(overlay);
 		}
 
 		function dropPreviewCharacter() {
