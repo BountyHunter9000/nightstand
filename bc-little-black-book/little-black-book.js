@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.5.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.6.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -2436,10 +2436,14 @@ a.fm-chip-link{color:var(--bcd-text,#eee);text-decoration:none;cursor:pointer}a.
 .fm-item-settings{font-size:12px;display:flex;flex-direction:column;gap:2px}
 .fm-item-settings b{font-weight:600;color:#bbb}
 .fm-unusual{color:#ff8a8a;font-weight:600}
-.fm-with-preview{display:flex;gap:16px;align-items:flex-start}
+.fm-with-preview{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
 /* The game's stylesheet stretches canvases, so pin the preview's size */
 #fm-panel canvas.fm-preview{width:220px!important;height:407px!important;max-width:none;flex:none;position:sticky;top:0;
 	background:linear-gradient(#0000004d,#0000004d),rgb(var(--bcd-bg,27 22 34) / var(--bcd-opacity, 1));border:1px solid var(--bcd-line-soft,#3a2e47);border-radius:8px}
+.fm-preview-pair{display:flex;gap:8px;flex:none;position:sticky;top:0}
+.fm-preview-pair figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px}
+.fm-preview-pair figcaption{font-size:12px;color:#bbb}
+#fm-panel .fm-preview-pair canvas.fm-preview{position:static;width:180px!important;height:333px!important}
 #fm-panel button.off{opacity:.45}
 .fm-swatch{display:inline-block;width:14px;height:14px;border:1px solid #0008;border-radius:3px;margin-right:3px;vertical-align:middle}
 .fm-swatch-def{background:repeating-linear-gradient(45deg,#4a4a4a 0 3px,#2a2a2a 3px 6px);border-color:#666}
@@ -5610,7 +5614,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			const result = h("span", { class: "fm-muted", style: "font-size:12px" });
 			const wearAll = canWear
 				? confirmButton(
-					"Wear whole outfit",
+					"Wear outfit",
 					() => {
 						const res = wearPieces(snap.pieces);
 						result.textContent = `Wore ${res.applied.length} of ${snap.pieces.length}${res.skipped.length ? ` · ${res.skipped.length} skipped (hover)` : ""}`;
@@ -5620,6 +5624,21 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 					{ armed: "Click again to wear", busy: "Wearing…" }
 				)
 				: null;
+			// Clothes first, then the restraints (no locks), in one go
+			const both = [...snap.pieces, ...(snap.restraints || [])];
+			const wearBoth =
+				canWear && snap.restraints?.length
+					? confirmButton(
+						"Wear outfit + restraints",
+						() => {
+							const res = wearPieces(both);
+							result.textContent = `Put on ${res.applied.length} of ${both.length}${res.skipped.length ? ` · ${res.skipped.length} skipped (hover)` : ""}`;
+							result.title = res.skipped.join("\n");
+						},
+						{ title: "Puts on the clothes and then the restraints (without locks) that you're allowed to use on yourself; your other slots stay as they are" },
+						{ armed: "Click again to put on", busy: "Putting on…" }
+					)
+					: null;
 			return h(
 				"div",
 				{ class: "fm-outfit-tools" },
@@ -5629,6 +5648,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 					? copyButton("Copy outfit + restraints code", () => bundleCode([...snap.pieces, ...snap.restraints]), "Clothes, accessories and restraints in one code (no locks; crafted ones as the plain item)")
 					: null,
 				wearAll,
+				wearBoth,
 				...extra,
 				result
 			);
@@ -5729,6 +5749,36 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 				btn.textContent = label();
 			});
 			return { cv, btn };
+		}
+
+		/**
+		 * Two previews side by side (the outfit alone, and with its restraints), sharing one "on me" switch
+		 * @param {any[]} clothes
+		 * @param {any[]} bound
+		 * @param {IAssetFamily} family
+		 * @param {boolean} offer
+		 * @param {boolean} startOnMe
+		 * @returns {{ el: HTMLElement, btn: HTMLElement | null }}
+		 */
+		function previewPairWithOnMe(clothes, bound, family, offer, startOnMe) {
+			const sameFamily = (family || "Female3DCG") === (Player.AssetFamily || "Female3DCG");
+			let onMe = startOnMe && sameFamily;
+			const draw = () => [clothes, bound].map((b) => previewCanvas(onMe ? onMeBundle(b) : b, family));
+			let cvs = draw();
+			const figs = ["Outfit", "Outfit + restraints"].map((cap, i) => h("figure", {}, cvs[i], h("figcaption", {}, cap)));
+			const el = h("div", { class: "fm-preview-pair" }, ...figs);
+			if (!offer || !sameFamily) return { el, btn: null };
+			const offLabel = startOnMe ? "👤 Show the outfit alone" : "👤 Back to the original";
+			const label = () => (onMe ? offLabel : "👤 Preview on me");
+			const btn = h("button", { title: "Switch both previews between your own body and the outfit as saved. Nothing is put on you." }, label());
+			btn.addEventListener("click", () => {
+				onMe = !onMe;
+				const next = draw();
+				cvs.forEach((c, i) => c.replaceWith(next[i]));
+				cvs = next;
+				btn.textContent = label();
+			});
+			return { el, btn };
 		}
 
 		/**
@@ -5948,7 +5998,11 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			const o = savedOutfits.find((x) => x.id === outfitSel);
 			if (!o) return el.replaceChildren(h("p", { class: "fm-muted" }, "Pick a saved outfit on the left. Save outfits from a profile's Appearance tab, or save your own."));
 			const access = outfitAccess(o.from, o.from != null ? records.get(o.from)?.data : undefined);
-			const pv = previewWithOnMe(outfitBundle(o), o.family || Player.AssetFamily, access.ok, !o.full?.length);
+			const fam = o.family || Player.AssetFamily;
+			// With restraints: the outfit alone and with its restraints, side by side
+			const pv = o.restraints?.length
+				? (({ el: pair, btn }) => ({ cv: pair, btn }))(previewPairWithOnMe(outfitBundle({ ...o, restraints: [] }), outfitBundle(o), fam, access.ok, !o.full?.length))
+				: previewWithOnMe(outfitBundle(o), fam, access.ok, !o.full?.length);
 			const nameEl = h("input", { type: "text", value: o.name, style: "font-size:16px;font-weight:600;min-width:240px" });
 			nameEl.addEventListener("change", () => {
 				const v = nameEl.value.trim();
@@ -5970,7 +6024,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 					{ class: "fm-with-preview" },
 					h(
 						"div",
-						{ style: "flex:1;min-width:0" },
+						{ style: "flex:1;min-width:260px" },
 						h("h3", {}, `Pieces (${o.pieces.length})`),
 						access.ok ? outfitTools(o, true, pv.btn) : outfitLocked(access.why),
 						o.pieces.length ? piecesTable(o.pieces, access.ok) : h("p", { class: "fm-muted" }, "No clothing pieces in this outfit."),
