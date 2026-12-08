@@ -9,7 +9,7 @@
 "use strict";
 
 (() => {
-	const VERSION = 24; // 3: add-on versions in the header, tooltips and ⚙; 4: per-panel minWidth/maxWidth; 5: steps aside for game popups; 6: slimmer ⚙ panel; 7: themes; 8: Royal (blue/gold); 9: says when the dev folder moved; 10: developer tools only when a loader turns them on; 11: Little Black Book; 12: Afterglow in the developer reload; 13: character name in the browser tab, title markers for add-ons, Quiet, Held Remote and Vibe Fix in the developer reload; 14: the Nightstand loader (⚙ → Add-ons, a version for each add-on); 15: checks for add-on updates every 24 h and points them out on ⚙; 16: a Nightstand page in the game's Preferences → Extensions, test versions (⚙ → Show test versions); 17: no stray "null" in ⚙ and the Preferences page; 18: floating windows (drag a panel's title bar off the rail); 19: steps aside for the game's toast notices (R134 beeps), code cleanup; 20: renamed Nightstand (was BC Toolkit); 21: the repository's name comes from toolkit.json ("repo"), so a renamed repository needs only a new list; 22: the repository is BountyHunter9000/nightstand (was bc-toolkit); 23: panels with a height (Little Black Book) fill a window of that height, and their bottom edge (and a floating window's corner) resizes it; 24: the game's toast notices (beeps) show above the dock instead of the dock fading out for them
+	const VERSION = 25; // 3: add-on versions in the header, tooltips and ⚙; 4: per-panel minWidth/maxWidth; 5: steps aside for game popups; 6: slimmer ⚙ panel; 7: themes; 8: Royal (blue/gold); 9: says when the dev folder moved; 10: developer tools only when a loader turns them on; 11: Little Black Book; 12: Afterglow in the developer reload; 13: character name in the browser tab, title markers for add-ons, Quiet, Held Remote and Vibe Fix in the developer reload; 14: the Nightstand loader (⚙ → Add-ons, a version for each add-on); 15: checks for add-on updates every 24 h and points them out on ⚙; 16: a Nightstand page in the game's Preferences → Extensions, test versions (⚙ → Show test versions); 17: no stray "null" in ⚙ and the Preferences page; 18: floating windows (drag a panel's title bar off the rail); 19: steps aside for the game's toast notices (R134 beeps), code cleanup; 20: renamed Nightstand (was BC Toolkit); 21: the repository's name comes from toolkit.json ("repo"), so a renamed repository needs only a new list; 22: the repository is BountyHunter9000/nightstand (was bc-toolkit); 23: panels with a height (Little Black Book) fill a window of that height, and their bottom edge (and a floating window's corner) resizes it; 24: the game's toast notices (beeps) show above the dock instead of the dock fading out for them; 25: panels can be made as wide as the window (less the rail), not just 70% of it
 	const prev = window.BCDock;
 	if (prev && prev.version >= VERSION && !window.__bcDockReload) return;
 	delete window.__bcDockReload;
@@ -711,7 +711,8 @@ html .toast-container{--z-index:2147483000}
 	 */
 	function clampW(p, w) {
 		const min = p?.spec.minWidth ?? MIN_W;
-		const max = Math.max(min, Math.min(innerWidth * 0.7, p?.spec.maxWidth ?? Infinity));
+		// Up to nearly the whole window: room for the rail and a margin
+		const max = Math.max(min, Math.min(innerWidth - 80, p?.spec.maxWidth ?? Infinity));
 		return Math.round(Math.max(min, Math.min(max, w)));
 	}
 
