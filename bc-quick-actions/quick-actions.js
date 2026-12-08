@@ -8,11 +8,14 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_QuickActions", fullName: "Nightstand: Quick Actions", version: "0.5.6", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-quick-actions" };
+	const MOD_INFO = { name: "NS_QuickActions", fullName: "Nightstand: Quick Actions", version: "0.6.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-quick-actions" };
 	const TAG = "[QuickActions]";
 	const SETTINGS_KEY = "QuickActions";
 	const MAX_RECENT = 10;
 	const MAX_FAVS_PER_SIDE = 30; // separately for "on myself" and "on others"
+	const MAX_SEQS_PER_SIDE = 15;
+	const MAX_SEQ_STEPS = 12;
+	const GAP_CHOICES = [1, 2, 3, 5, 8, 12]; // seconds between a sequence's steps
 
 	// Re-running the script (dev reload) replaces the previous instance
 	if (window.QuickActions && typeof window.QuickActions.unload === "function") window.QuickActions.unload();
@@ -31,7 +34,8 @@
 	// cooldownSec: the least time between two runs of the same action on the same person (anti-spam, set in the panel's ⚙)
 	/**
 	 * @typedef {{ activity: ActivityName, group: AssetGroupItemName, self?: boolean, item?: string }} QAAction
-	 * @typedef {{ favorites: QAAction[], recent: QAAction[], cooldownSec: number, scale?: number }} QASettings
+	 * @typedef {{ name: string, self: boolean, steps: QAAction[], gapSec: number }} QASequence
+	 * @typedef {{ favorites: QAAction[], recent: QAAction[], cooldownSec: number, scale?: number, sequences?: QASequence[] }} QASettings
 	 */
 	/** @returns {QASettings} */
 	const DEFAULTS = () => ({ favorites: [], recent: [], cooldownSec: 1.5 });
@@ -135,15 +139,85 @@
 	 * @param {Character | null} target
 	 */
 	function runAction(action, target) {
-		const key = `${target?.MemberNumber}|${action.activity}|${action.group}|${action.item || ""}`;
-		const wait = Math.max(0.5, Number(settings.cooldownSec) || 1.5) * 1000 - (Date.now() - (lastRun.get(key) || 0));
+		const wait = cooldownLeft(action, target);
 		if (wait > 0) return ui.toast(`Wait ${Math.ceil(wait / 100) / 10} s before doing that again.`);
+		const err = runNow(action, target);
+		if (err) ui.toast(err);
+	}
+
+	/**
+	 * How long (ms) until this action may run on this person again
+	 * @param {QAAction} action
+	 * @param {Character | null} target
+	 */
+	function cooldownLeft(action, target) {
+		const key = `${target?.MemberNumber}|${action.activity}|${action.group}|${action.item || ""}`;
+		return Math.max(0.5, Number(settings.cooldownSec) || 1.5) * 1000 - (Date.now() - (lastRun.get(key) || 0));
+	}
+
+	/**
+	 * Runs the action if the game allows it right now; returns why not otherwise
+	 * @param {QAAction} action
+	 * @param {Character | null} target
+	 * @returns {string | undefined}
+	 */
+	function runNow(action, target) {
 		const res = findAllowed(target, action);
-		if (res.error !== undefined) return ui.toast(res.error);
+		if (res.error !== undefined) return res.error;
 		if (!target) return;
-		lastRun.set(key, Date.now());
+		lastRun.set(`${target.MemberNumber}|${action.activity}|${action.group}|${action.item || ""}`, Date.now());
 		// Same call the dialog makes when you click an activity
 		ActivityRun(Player, target, res.group, res.itemActivity);
+	}
+
+	// ---------- sequences ----------
+	// A short list of actions played in order on one person, a few seconds apart. You record one by doing the actions
+	// (here or through the game's dialog); nothing plays until you click it, and one click plays it once.
+
+	/** @type {{ seq: QASequence, step: number, member: number | null, token: number } | null} */
+	let playing = null;
+	let playToken = 0;
+	/** @type {{ self: boolean, steps: QAAction[] } | null} */
+	let recording = null;
+
+	/**
+	 * @param {QASequence} seq
+	 * @param {Character | null} target
+	 */
+	async function playSequence(seq, target) {
+		if (recording) return ui.toast("Finish recording first.");
+		if (!target) return ui.toast("Your target isn't in this room right now.");
+		const token = ++playToken;
+		const member = target.IsPlayer() ? null : (target.MemberNumber ?? null);
+		playing = { seq, step: 0, member, token };
+		ui.refreshSoon();
+		try {
+			for (let i = 0; i < seq.steps.length; i++) {
+				if (playing?.token !== token) return;
+				playing.step = i;
+				ui.refreshSoon();
+				if (i > 0) await sleep(Math.max(1, Number(seq.gapSec) || 3) * 1000);
+				if (playing?.token !== token) return;
+				// The same person throughout: if they leave, the sequence stops instead of going to someone else
+				const who = member == null ? Player : roomCharacters().find((c) => c.MemberNumber === member) || null;
+				const step = seq.steps[i];
+				const wait = cooldownLeft(step, who);
+				if (wait > 0) await sleep(wait);
+				if (playing?.token !== token) return;
+				if (CurrentScreen !== "ChatRoom") return ui.toast(`"${seq.name}" stopped: you left the room.`);
+				const err = runNow(step, who);
+				if (err) return ui.toast(`"${seq.name}" stopped at step ${i + 1}: ${err}`);
+			}
+		} finally {
+			if (playing?.token === token) playing = null;
+			ui.refreshSoon();
+		}
+	}
+
+	function stopSequence() {
+		playing = null;
+		playToken++;
+		ui.refreshSoon();
 	}
 
 	// Record activities done through the normal dialog too, so they show up under Recent
@@ -156,6 +230,12 @@
 				if (itemActivity.Item?.Asset?.Name) action.item = itemActivity.Item.Asset.Name;
 				settings.recent = [action, ...settings.recent.filter((a) => !sameAction(a, action))].slice(0, MAX_RECENT);
 				saveSettings();
+				// While recording, a sequence's own playback can't be running, so everything here is yours
+				if (recording) {
+					if (!!action.self !== recording.self) ui.toast(recording.self ? "Recording actions on yourself: that one wasn't added." : "Recording actions on others: that one wasn't added.");
+					else if (recording.steps.length >= MAX_SEQ_STEPS) ui.toast(`Up to ${MAX_SEQ_STEPS} steps.`);
+					else recording.steps.push({ ...action });
+				}
 				ui.refreshSoon();
 			}
 		} catch (e) {
@@ -207,6 +287,16 @@
 .qa-act.drop{outline:2px dashed var(--bcd-accent,#c9a8ff);outline-offset:1px}
 .qa-act .x{margin-left:6px;color:#aaa;flex:none}
 .qa-act .x:hover{color:#fff}
+.qa-seq.play{border-color:var(--bcd-accent,#c9a8ff)}
+.qa-rec{border:1px solid #a0507a;border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:3px}
+.qa-rec .qa-lbl b{color:#ff7aa8}
+.qa-edit{border:1px solid var(--bcd-line-soft,#3a2e47);border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:3px}
+.qa-edit input,.qa-rec input{width:100%;min-width:0;box-sizing:border-box}
+.qa-step{display:flex;align-items:center;gap:4px;font-size:.9em}
+.qa-step .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qa-step .x{color:#aaa;cursor:pointer;flex:none}
+.qa-row{display:flex;gap:3px}
+.qa-row>*{flex:1}
 #qa-toast{position:fixed;z-index:10003;left:50%;bottom:70px;transform:translateX(-50%);background:#3b2033;color:#fff;border:1px solid #a0507a;
 	border-radius:6px;padding:6px 12px;font:13px system-ui,sans-serif;pointer-events:none;transition:opacity .3s}
 `;
@@ -236,6 +326,9 @@
 		/** @type {number | null} */
 		let dragging = null; // index into settings.favorites while a favorite is being dragged
 		let optsOpen = false; // the ⚙ settings block
+		/** @type {QASequence | null} */
+		let editing = null; // the sequence open for editing (✎)
+		let recName = "";
 
 		/** @param {string} msg */
 		function toast(msg) {
@@ -273,7 +366,8 @@
 			saveSettings();
 		}
 
-		const signature = () => [roomCharacters().map((c) => c.MemberNumber).join(","), target?.MemberNumber, chosen, panel?.isOpen(), pickerOpen].join("|");
+		const signature = () =>
+			[roomCharacters().map((c) => c.MemberNumber).join(","), target?.MemberNumber, chosen, panel?.isOpen(), pickerOpen, playing ? `${playing.token}:${playing.step}` : "", recording?.steps.length ?? -1].join("|");
 
 		// Called on a timer: show/hide with the chat room, follow the character you click, re-render on changes
 		function tick() {
@@ -291,7 +385,7 @@
 			clearTimeout(refreshTimer);
 			refreshTimer = setTimeout(() => {
 				// Re-rendering would close a dropdown the user is in the middle of using
-				if (!bar || dragging != null || (bar.contains(document.activeElement) && document.activeElement?.tagName === "SELECT")) return;
+				if (!bar || dragging != null || (bar.contains(document.activeElement) && /^(SELECT|INPUT)$/.test(document.activeElement?.tagName || ""))) return;
 				render();
 			}, 50);
 		}
@@ -339,6 +433,8 @@
 				),
 				h("div", { class: "qa-head" }, "Favorites"),
 				h("div", { class: "qa-col" }, favs.length ? favs.map((a) => actionButton(a, settings.favorites.indexOf(a), true)) : h("span", { class: "qa-lbl" }, "Pin actions with ☆")),
+				h("div", { class: "qa-head" }, "Sequences"),
+				renderSequences(isSelf),
 				recent.length ? h("div", { class: "qa-head" }, "Recent") : null,
 				recent.length ? h("div", { class: "qa-col" }, recent.map((a) => actionButton(a, -1, false))) : null,
 				h("button", { class: "qa-wide", style: "margin-top:5px", onclick: () => ((pickerOpen = !pickerOpen), render()) }, pickerOpen ? "Close picker" : "+ Find an action"),
@@ -398,6 +494,168 @@
 					? h("span", { class: "x", title: "Unpin", onclick: () => unpin(favIndex) }, "×")
 					: h("span", { class: "x", title: "Pin to favorites", onclick: () => pin(a) }, "☆")
 			);
+		}
+
+		/** @param {boolean} isSelf */
+		function renderSequences(isSelf) {
+			const seqs = (settings.sequences ||= []).filter((q) => !!q.self === isSelf);
+			const col = h("div", { class: "qa-col" });
+			for (const q of seqs) {
+				const isPlaying = playing?.seq === q;
+				const blocked = q.steps.map((a) => findAllowed(target, a)).find((r) => r.error !== undefined);
+				col.append(
+					h(
+						"button",
+						{
+							class: `qa-act qa-seq${isPlaying ? " play" : ""}${!isPlaying && blocked ? " off" : ""}`,
+							title: isPlaying
+								? "Click to stop"
+								: `${q.steps.map((a, i) => `${i + 1}. ${actionLabel(a, target)}`).join("\n")}\n${q.gapSec} s apart${blocked?.error ? `\n\nNot possible right now: ${blocked.error}` : ""}`,
+							onclick: (/** @type {MouseEvent} */ e) => {
+								if (/** @type {HTMLElement} */ (e.target).classList.contains("x")) return;
+								if (isPlaying) return stopSequence();
+								if (playing) stopSequence();
+								void playSequence(q, target);
+							},
+						},
+						h("span", { class: "k" }, isPlaying ? "■" : "▶"),
+						h("span", { class: "t" }, isPlaying ? `${q.name} · ${(playing?.step ?? 0) + 1}/${q.steps.length}` : `${q.name} (${q.steps.length})`),
+						h("span", { class: "x", title: "Edit", onclick: () => ((editing = editing === q ? null : q), render()) }, "✎")
+					)
+				);
+				if (editing === q) col.append(renderEdit(q));
+			}
+			if (recording) col.append(renderRecording());
+			else if (seqs.length < MAX_SEQS_PER_SIDE)
+				col.append(
+					h(
+						"button",
+						{
+							class: "qa-wide",
+							title: `Do the actions in order, here or through the game's dialog, then save. Up to ${MAX_SEQ_STEPS} steps.`,
+							onclick: () => {
+								if (playing) stopSequence();
+								recording = { self: isSelf, steps: [] };
+								recName = "";
+								editing = null;
+								render();
+							},
+						},
+						`● Record ${isSelf ? "on me" : "on others"}`
+					)
+				);
+			return col;
+		}
+
+		function renderRecording() {
+			const rec = /** @type {{ self: boolean, steps: QAAction[] }} */ (recording);
+			return h(
+				"div",
+				{ class: "qa-rec" },
+				h("span", { class: "qa-lbl" }, h("b", {}, "● Recording"), ` ${rec.steps.length} step${rec.steps.length === 1 ? "" : "s"}: do the actions now`),
+				rec.steps.map((a, i) =>
+					h("div", { class: "qa-step" }, h("span", { class: "t" }, `${i + 1}. ${actionLabel(a, target)}`), h("span", { class: "x", title: "Remove", onclick: () => (rec.steps.splice(i, 1), render()) }, "×"))
+				),
+				h("input", { type: "text", placeholder: "Name", maxlength: "30", value: recName, oninput: (/** @type {Event & { target: HTMLInputElement }} */ e) => (recName = e.target.value) }),
+				h(
+					"div",
+					{ class: "qa-row" },
+					h(
+						"button",
+						{
+							onclick: () => {
+								if (!rec.steps.length) return toast("Do at least one action first.");
+								/** @type {QASequence} */
+								const q = { name: recName.trim() || `Sequence ${(settings.sequences || []).length + 1}`, self: rec.self, steps: rec.steps, gapSec: 3 };
+								(settings.sequences ||= []).push(q);
+								recording = null;
+								saveSettings();
+								render();
+							},
+						},
+						"Save"
+					),
+					h("button", { onclick: () => ((recording = null), render()) }, "Cancel")
+				)
+			);
+		}
+
+		/** @param {QASequence} q */
+		function renderEdit(q) {
+			const list = /** @type {QASequence[]} */ (settings.sequences);
+			return h(
+				"div",
+				{ class: "qa-edit" },
+				h("input", {
+					type: "text",
+					maxlength: "30",
+					value: q.name,
+					onchange: (/** @type {Event & { target: HTMLInputElement }} */ e) => {
+						q.name = e.target.value.trim() || q.name;
+						saveSettings();
+						render();
+					},
+				}),
+				q.steps.map((a, i) =>
+					h(
+						"div",
+						{ class: "qa-step" },
+						h("span", { class: "t" }, `${i + 1}. ${actionLabel(a, target)}`),
+						q.steps.length > 1 ? h("span", { class: "x", title: "Remove this step", onclick: () => (q.steps.splice(i, 1), saveSettings(), render()) }, "×") : null
+					)
+				),
+				h(
+					"label",
+					{ class: "qa-lbl", title: "Time between two steps" },
+					"Gap ",
+					h(
+						"select",
+						{
+							style: "width:auto",
+							onchange: (/** @type {Event & { target: HTMLSelectElement }} */ e) => {
+								q.gapSec = Number(e.target.value);
+								saveSettings();
+								e.target.blur();
+							},
+						},
+						GAP_CHOICES.map((v) => h("option", { value: v, selected: v === q.gapSec }, `${v} s`))
+					)
+				),
+				h(
+					"div",
+					{ class: "qa-row" },
+					h("button", { onclick: () => ((editing = null), render()) }, "Done"),
+					confirmDelete(() => {
+						if (playing?.seq === q) stopSequence();
+						list.splice(list.indexOf(q), 1);
+						editing = null;
+						saveSettings();
+						render();
+					})
+				)
+			);
+		}
+
+		// Delete asks for a second click
+		/** @param {() => void} onConfirm */
+		function confirmDelete(onConfirm) {
+			let armed = false;
+			const b = h(
+				"button",
+				{
+					onclick: () => {
+						if (armed) return onConfirm();
+						armed = true;
+						b.textContent = "Sure?";
+						setTimeout(() => {
+							armed = false;
+							b.textContent = "Delete";
+						}, 3000);
+					},
+				},
+				"Delete"
+			);
+			return b;
 		}
 
 		// Alt+1..9 fire the favorites visible for the current target, in order
@@ -548,6 +806,7 @@
 		settings: () => settings,
 		run: (/** @type {QAAction} */ action, /** @type {Character} */ target = Player) => runAction(action, target),
 		unload() {
+			stopSequence();
 			clearInterval(tickTimer);
 			clearInterval(roomTimer);
 			window.removeEventListener("keydown", ui.onKey, true);
