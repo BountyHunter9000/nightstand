@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -2437,6 +2437,8 @@ a.fm-chip-link{color:var(--bcd-text,#eee);text-decoration:none;cursor:pointer}a.
 .fm-item-settings b{font-weight:600;color:#bbb}
 .fm-unusual{color:#ff8a8a;font-weight:600}
 .fm-with-preview{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+/* One line and one width, whatever it says ("Put on", "Wear", "Done ✓", "Can't") */
+#fm-panel button.fm-wear-one{white-space:nowrap;width:6em;text-align:center;flex:none}
 /* The game's stylesheet stretches canvases, so pin the preview's size */
 #fm-panel canvas.fm-preview{width:300px!important;height:555px!important;max-width:none;flex:none;position:sticky;top:0;cursor:zoom-in;
 	background:linear-gradient(#0000004d,#0000004d),rgb(var(--bcd-bg,27 22 34) / var(--bcd-opacity, 1));border:1px solid var(--bcd-line-soft,#3a2e47);border-radius:8px}
@@ -5549,7 +5551,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			const btn = h(
 				"button",
 				{
-					class: problem ? "off" : "",
+					class: problem ? "fm-wear-one off" : "fm-wear-one",
 					title: problem || "Put this piece on, keeping the rest of your outfit",
 					onclick: () => {
 						const res = wearPieces([a]);
