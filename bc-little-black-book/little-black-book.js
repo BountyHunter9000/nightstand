@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.6.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.6.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -5715,7 +5715,12 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		// The game draws every character onto its own off-screen canvas. A throwaway "simple" character (never part of a
 		// room) is dressed with the appearance and its canvas copied into ours.
 		const PREVIEW_ID = "BlackBookPreview";
-		let previewChain = Promise.resolve();
+		/** @type {Promise<void>[]} one queue per preview slot */
+		const previewChains = [];
+		// Finished preview drawings by look, newest last (about 0.7 MB each)
+		const PREVIEW_CACHE_MAX = 40;
+		/** @type {Map<string, HTMLCanvasElement>} */
+		const previewCache = new Map();
 
 		// "Preview on me": the same preview spot, drawn as your own body (skin, hair, eyes and the other parts that can't be
 		// taken off) wearing the outfit's clothes and restraints. Only the picture changes; nothing is put on you.
@@ -5763,7 +5768,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		function previewPairWithOnMe(clothes, bound, family, offer, startOnMe) {
 			const sameFamily = (family || "Female3DCG") === (Player.AssetFamily || "Female3DCG");
 			let onMe = startOnMe && sameFamily;
-			const draw = () => [clothes, bound].map((b) => previewCanvas(onMe ? onMeBundle(b) : b, family));
+			const draw = () => [clothes, bound].map((b, slot) => previewCanvas(onMe ? onMeBundle(b) : b, family, slot));
 			let cvs = draw();
 			const figs = ["Outfit", "Outfit + restraints"].map((cap, i) => h("figure", {}, cvs[i], h("figcaption", {}, cap)));
 			const el = h("div", { class: "fm-preview-pair" }, ...figs);
@@ -5784,10 +5789,21 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		/**
 		 * @param {any[]} bundle
 		 * @param {IAssetFamily} family
+		 * @param {number} [slot] which preview character draws it; side-by-side previews use different ones
 		 */
-		function previewCanvas(bundle, family) {
+		function previewCanvas(bundle, family, slot = 0) {
 			const cv = h("canvas", { class: "fm-preview", width: 300, height: 555 });
-			previewChain = previewChain.then(() => drawPreview(cv, bundle, family)).catch((err) => console.warn(TAG, "preview failed", err));
+			const key = `${family || "Female3DCG"}|${JSON.stringify(bundle)}`;
+			const hit = previewCache.get(key);
+			if (hit) {
+				// Seen this exact look before: reuse the finished drawing
+				previewCache.delete(key);
+				previewCache.set(key, hit);
+				cv.getContext("2d")?.drawImage(hit, 0, 0);
+				return cv;
+			}
+			// Each slot has its own preview character and queue, so side-by-side previews draw at the same time
+			previewChains[slot] = (previewChains[slot] ?? Promise.resolve()).then(() => drawPreview(cv, bundle, family, slot, key)).catch((err) => console.warn(TAG, "preview failed", err));
 			return cv;
 		}
 
@@ -5795,10 +5811,12 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		 * @param {HTMLCanvasElement} cv
 		 * @param {any[]} bundle
 		 * @param {IAssetFamily} family
+		 * @param {number} slot
+		 * @param {string} key cache key
 		 */
-		async function drawPreview(cv, bundle, family) {
+		async function drawPreview(cv, bundle, family, slot, key) {
 			if (typeof CharacterLoadSimple !== "function" || typeof ServerAppearanceLoadFromBundle !== "function") return;
-			const C = CharacterLoadSimple(PREVIEW_ID);
+			const C = CharacterLoadSimple(slot ? `${PREVIEW_ID}${slot}` : PREVIEW_ID);
 			// The preview character is reused, and the game only lets a character's body (skin, hair, eyes…) change when it
 			// allows full wardrobe access: without it, every preview kept the body drawn first
 			C.OnlineSharedSettings = /** @type {CharacterOnlineSharedSettings} */ ({ ...(C.OnlineSharedSettings ?? {}), AllowFullWardrobeAccess: true });
@@ -5812,9 +5830,13 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			const sh = 1000 + 80;
 			const sw = Math.round((sh * cv.width) / cv.height);
 			// Item images load asynchronously, so redraw a few times as they arrive
+			let done = true;
 			for (let i = 0; i < 10; i++) {
 				await sleep(i ? 300 : 30);
-				if (i > 0 && !cv.isConnected) break;
+				if (i > 0 && !cv.isConnected) {
+					done = false;
+					break;
+				}
 				CharacterAppearanceBuildCanvas(C);
 				if (!C.Canvas) continue;
 				const sx = Math.round((C.Canvas.width - sw) / 2);
@@ -5822,11 +5844,22 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 				ctx.clearRect(0, 0, cv.width, cv.height);
 				ctx.drawImage(C.Canvas, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
 			}
+			// Only a drawing that ran its full course has all its images; keep a copy for next time
+			if (!done) return;
+			const copy = document.createElement("canvas");
+			copy.width = cv.width;
+			copy.height = cv.height;
+			copy.getContext("2d")?.drawImage(cv, 0, 0);
+			previewCache.set(key, copy);
+			for (const k of previewCache.keys()) {
+				if (previewCache.size <= PREVIEW_CACHE_MAX) break;
+				previewCache.delete(k);
+			}
 		}
 
 		function dropPreviewCharacter() {
-			const C = typeof Character !== "undefined" ? Character.find((c) => c.CharacterID === PREVIEW_ID) : null;
-			if (C) CharacterDelete(C, false);
+			if (typeof Character === "undefined") return;
+			for (const C of Character.filter((c) => typeof c.CharacterID === "string" && c.CharacterID.startsWith(PREVIEW_ID))) CharacterDelete(C, false);
 		}
 
 		// A saved outfit as a full appearance: the full look, with the pieces (and their options) laid over it
