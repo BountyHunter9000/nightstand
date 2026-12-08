@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.5.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.5.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -5710,19 +5710,23 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		 * @param {any[]} bundle
 		 * @param {IAssetFamily} family
 		 * @param {boolean} offer show the button (only when the outfit may be copied, and it's someone else's look)
+		 * @param {boolean} [startOnMe] start on your own body (outfits saved without a body: the game's stock body means nothing)
 		 * @returns {{ cv: HTMLCanvasElement, btn: HTMLElement | null }}
 		 */
-		function previewWithOnMe(bundle, family, offer) {
-			let cv = previewCanvas(bundle, family);
-			if (!offer || (family || "Female3DCG") !== (Player.AssetFamily || "Female3DCG")) return { cv, btn: null };
-			let onMe = false;
-			const btn = h("button", { title: "Show the outfit on your own body in this preview. Nothing is put on you." }, "👤 Preview on me");
+		function previewWithOnMe(bundle, family, offer, startOnMe = false) {
+			const sameFamily = (family || "Female3DCG") === (Player.AssetFamily || "Female3DCG");
+			let onMe = startOnMe && sameFamily;
+			let cv = previewCanvas(onMe ? onMeBundle(bundle) : bundle, family);
+			if (!offer || !sameFamily) return { cv, btn: null };
+			const offLabel = startOnMe ? "👤 Show the outfit alone" : "👤 Back to the original";
+			const label = () => (onMe ? offLabel : "👤 Preview on me");
+			const btn = h("button", { title: "Switch the preview between the outfit on your own body and the outfit as saved. Nothing is put on you." }, label());
 			btn.addEventListener("click", () => {
 				onMe = !onMe;
 				const next = onMe ? previewCanvas(onMeBundle(bundle), family) : previewCanvas(bundle, family);
 				cv.replaceWith(next);
 				cv = next;
-				btn.textContent = onMe ? "👤 Back to the original" : "👤 Preview on me";
+				btn.textContent = label();
 			});
 			return { cv, btn };
 		}
@@ -5944,7 +5948,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			const o = savedOutfits.find((x) => x.id === outfitSel);
 			if (!o) return el.replaceChildren(h("p", { class: "fm-muted" }, "Pick a saved outfit on the left. Save outfits from a profile's Appearance tab, or save your own."));
 			const access = outfitAccess(o.from, o.from != null ? records.get(o.from)?.data : undefined);
-			const pv = previewWithOnMe(outfitBundle(o), o.family || Player.AssetFamily, access.ok);
+			const pv = previewWithOnMe(outfitBundle(o), o.family || Player.AssetFamily, access.ok, !o.full?.length);
 			const nameEl = h("input", { type: "text", value: o.name, style: "font-size:16px;font-weight:600;min-width:240px" });
 			nameEl.addEventListener("change", () => {
 				const v = nameEl.value.trim();
