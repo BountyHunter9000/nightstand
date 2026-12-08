@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.2", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.3", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -6219,7 +6219,19 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			return out;
 		}
 
+		// A moment in ms since 1970 (TimeWorn, TimeSinceLastOrgasm, RemoveTimer…): years 2001 to 2286
+		const isMoment = (/** @type {unknown} */ v) => typeof v === "number" && v > 1e12 && v < 1e13;
+		// "13d 2h ago", "in 3h 5m": the two largest units
+		const relAge = (/** @type {number} */ t) => {
+			const ms = Math.abs(Date.now() - t);
+			const m = Math.floor(ms / 60000);
+			const d = Math.floor(m / 1440);
+			const hr = Math.floor((m % 1440) / 60);
+			const span = d ? `${d}d ${hr}h` : hr ? `${hr}h ${m % 60}m` : m ? `${m}m` : "moments";
+			return t > Date.now() ? `in ${span}` : span === "moments" ? "just now" : `${span} ago`;
+		};
 		const shortValue = (/** @type {unknown} */ v) => {
+			if (isMoment(v)) return relAge(/** @type {number} */ (v));
 			const s = typeof v === "string" ? v : JSON.stringify(v);
 			return s.length > 24 ? `${s.slice(0, 22)}…` : s;
 		};
@@ -6247,7 +6259,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			const opts = optionLabels(a);
 			if (opts.length) parts.push(h("div", {}, h("b", {}, "Options "), opts.join(", ")));
 			const others = Object.entries(p).filter(([k, v]) => !DERIVED_PROPS.has(k) && v != null && v !== "" && !(Array.isArray(v) && !v.length));
-			if (others.length) parts.push(h("div", { class: "fm-chips" }, others.map(([k, v]) => h("span", { class: "fm-chip", title: JSON.stringify(v) }, `${k}: ${shortValue(v)}`))));
+			if (others.length) parts.push(h("div", { class: "fm-chips" }, others.map(([k, v]) => h("span", { class: "fm-chip", title: isMoment(v) ? fmtDate(/** @type {number} */ (v)) : JSON.stringify(v) }, `${k}: ${shortValue(v)}`))));
 			return parts.length ? h("div", { class: "fm-item-settings" }, parts) : "";
 		}
 
