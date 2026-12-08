@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.2", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -2442,7 +2442,11 @@ a.fm-chip-link{color:var(--bcd-text,#eee);text-decoration:none;cursor:pointer}a.
 /* The game's stylesheet stretches canvases, so pin the preview's size */
 #fm-panel canvas.fm-preview{width:300px!important;height:555px!important;max-width:none;flex:none;position:sticky;top:0;cursor:zoom-in;
 	background:linear-gradient(#0000004d,#0000004d),rgb(var(--bcd-bg,27 22 34) / var(--bcd-opacity, 1));border:1px solid var(--bcd-line-soft,#3a2e47);border-radius:8px}
-.fm-preview-pair{display:flex;gap:8px;flex:none;position:sticky;top:0}
+.fm-preview-col{display:flex;flex-direction:column;align-items:center;gap:6px;flex:none;position:sticky;top:0;max-width:540px}
+#fm-panel .fm-preview-col canvas.fm-preview{position:static}
+.fm-preview-wear{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.fm-wear-result{font-size:12px;text-align:center}
+.fm-preview-pair{display:flex;gap:8px;flex:none}
 .fm-preview-pair figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px}
 .fm-preview-pair figcaption{font-size:12px;color:#bbb}
 #fm-panel .fm-preview-pair canvas.fm-preview{position:static;width:260px!important;height:481px!important}
@@ -5217,6 +5221,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 					const access = outfitAccess(rec.member, d);
 					const canWearHere = rec.member !== me() && access.ok;
 					const pv = previewWithOnMe(d.Appearance, fam, canWearHere);
+					const snap = snapshotOutfit(d);
 					const craftCell = (/** @type {any} */ a) => {
 						const craft = a.Craft || a.Property?.Craft;
 						if (!craft) return "";
@@ -5250,7 +5255,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 							"div",
 							{ style: "flex:1;min-width:0" },
 							h("h3", {}, `Applied items (${applied.length})`),
-							applied.length && access.ok ? restraintTools(snapshotOutfit(d), canWearHere) : null,
+							applied.length && access.ok ? restraintTools(snap, canWearHere) : null,
 							applied.length
 								? h(
 									"table",
@@ -5273,7 +5278,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 								)
 								: h("p", { class: "fm-muted" }, "None."),
 							h("h3", {}, `Outfit (${outfit.length})`),
-							outfit.length ? (access.ok ? outfitTools(snapshotOutfit(d), rec.member !== me(), saveOutfitButton(d, rec), pv.btn) : outfitLocked(access.why)) : null,
+							outfit.length ? (access.ok ? outfitTools(snap, saveOutfitButton(d, rec), pv.btn) : outfitLocked(access.why)) : null,
 							outfit.length
 								? h(
 									"table",
@@ -5295,7 +5300,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 								)
 								: h("p", { class: "fm-muted" }, "None.")
 						),
-						pv.cv
+						previewColumn(pv.cv, outfit.length && canWearHere ? wearControls(snap) : null)
 					);
 				}
 				case "Crafts": {
@@ -5606,30 +5611,27 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			);
 		}
 
-		// Copy/wear buttons for an outfit snapshot; canWear is false when it's what you're already wearing
+		// The wear buttons for an outfit snapshot; they go above the preview (see previewColumn)
 		/**
 		 * @param {LBBSnapshot} snap
-		 * @param {boolean} canWear
-		 * @param {...any} extra
+		 * @returns {{ wearAll: HTMLElement, wearBoth: HTMLElement | null, result: HTMLElement }}
 		 */
-		function outfitTools(snap, canWear, ...extra) {
-			const result = h("span", { class: "fm-muted", style: "font-size:12px" });
-			const wearAll = canWear
-				? confirmButton(
-					"Wear outfit",
-					() => {
-						const res = wearPieces(snap.pieces);
-						result.textContent = `Wore ${res.applied.length} of ${snap.pieces.length}${res.skipped.length ? ` · ${res.skipped.length} skipped (hover)` : ""}`;
-						result.title = res.skipped.join("\n");
-					},
-					{ title: "Puts on every piece you're allowed to; your other slots stay as they are" },
-					{ armed: "Click again to wear", busy: "Wearing…" }
-				)
-				: null;
+		function wearControls(snap) {
+			const result = h("span", { class: "fm-muted fm-wear-result" });
+			const wearAll = confirmButton(
+				"Wear outfit",
+				() => {
+					const res = wearPieces(snap.pieces);
+					result.textContent = `Wore ${res.applied.length} of ${snap.pieces.length}${res.skipped.length ? ` · ${res.skipped.length} skipped (hover)` : ""}`;
+					result.title = res.skipped.join("\n");
+				},
+				{ title: "Puts on every piece you're allowed to; your other slots stay as they are" },
+				{ armed: "Click again to wear", busy: "Wearing…" }
+			);
 			// Clothes first, then the restraints (no locks), in one go
 			const both = [...snap.pieces, ...(snap.restraints || [])];
 			const wearBoth =
-				canWear && snap.restraints?.length
+				snap.restraints?.length
 					? confirmButton(
 						"Wear outfit + restraints",
 						() => {
@@ -5641,6 +5643,32 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 						{ armed: "Click again to put on", busy: "Putting on…" }
 					)
 					: null;
+			return { wearAll, wearBoth, result };
+		}
+
+		/**
+		 * The preview (one, or the pair) with the wear buttons right above it, where they stay in view: in a pair, each above its own picture
+		 * @param {HTMLElement} pv
+		 * @param {ReturnType<typeof wearControls> | null} wear
+		 */
+		function previewColumn(pv, wear) {
+			const col = h("div", { class: "fm-preview-col" }, pv);
+			if (!wear) return col;
+			const figs = pv.classList.contains("fm-preview-pair") ? pv.querySelectorAll("figure") : [];
+			if (figs.length === 2 && wear.wearBoth) {
+				figs[0].prepend(wear.wearAll);
+				figs[1].prepend(wear.wearBoth);
+			} else col.prepend(h("div", { class: "fm-preview-wear" }, wear.wearAll, wear.wearBoth));
+			pv.before(wear.result);
+			return col;
+		}
+
+		// Copy buttons for an outfit snapshot (wearing it is above the preview)
+		/**
+		 * @param {LBBSnapshot} snap
+		 * @param {...any} extra
+		 */
+		function outfitTools(snap, ...extra) {
 			return h(
 				"div",
 				{ class: "fm-outfit-tools" },
@@ -5649,10 +5677,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 				snap.restraints?.length
 					? copyButton("Copy outfit + restraints code", () => bundleCode([...snap.pieces, ...snap.restraints]), "Clothes, accessories and restraints in one code (no locks; crafted ones as the plain item)")
 					: null,
-				wearAll,
-				wearBoth,
-				...extra,
-				result
+				...extra
 			);
 		}
 
@@ -6112,13 +6137,13 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 						"div",
 						{ style: "flex:1;min-width:260px" },
 						h("h3", {}, `Pieces (${o.pieces.length})`),
-						access.ok ? outfitTools(o, true, pv.btn) : outfitLocked(access.why),
+						access.ok ? outfitTools(o, pv.btn) : outfitLocked(access.why),
 						o.pieces.length ? piecesTable(o.pieces, access.ok) : h("p", { class: "fm-muted" }, "No clothing pieces in this outfit."),
 						o.restraints?.length ? h("h3", {}, `Restraints (${o.restraints.length})`) : null,
 						o.restraints?.length ? (access.ok ? restraintTools(o, true) : null) : null,
 						o.restraints?.length ? restraintsTable(o.restraints, access.ok) : null
 					),
-					pv.cv
+					previewColumn(pv.cv, access.ok ? wearControls(o) : null)
 				)
 			);
 		}
