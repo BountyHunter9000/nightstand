@@ -3,12 +3,13 @@
 // Quick Actions for Bondage Club
 // A small floating bar in chat rooms: pick a target, then fire favourite or recent activities
 // with one click (or Alt+1..9) instead of going through the character dialog each time.
+// Also sends your own chat messages (say, emote, whisper to the target), saved as presets and usable in sequences.
 "use strict";
 
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_QuickActions", fullName: "Nightstand: Quick Actions", version: "0.6.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-quick-actions" };
+	const MOD_INFO = { name: "NS_QuickActions", fullName: "Nightstand: Quick Actions", version: "0.7.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-quick-actions" };
 	const TAG = "[QuickActions]";
 	const SETTINGS_KEY = "QuickActions";
 	const MAX_RECENT = 10;
@@ -16,6 +17,12 @@
 	const MAX_SEQS_PER_SIDE = 15;
 	const MAX_SEQ_STEPS = 12;
 	const GAP_CHOICES = [1, 2, 3, 5, 8, 12]; // seconds between a sequence's steps
+	const MAX_MSGS = 30; // saved message presets
+	const MAX_MSG_LEN = 1000; // the game's ServerChatMessageMaxLength
+	/** @type {Record<QAMsgMode, string>} */
+	const MODE_ICON = { chat: "💬", emote: "✱", whisper: "🤫" };
+	/** @type {Record<QAMsgMode, string>} */
+	const MODE_NAME = { chat: "Say", emote: "Emote", whisper: "Whisper" };
 
 	// Re-running the script (dev reload) replaces the previous instance
 	if (window.QuickActions && typeof window.QuickActions.unload === "function") window.QuickActions.unload();
@@ -34,8 +41,11 @@
 	// cooldownSec: the least time between two runs of the same action on the same person (anti-spam, set in the panel's ⚙)
 	/**
 	 * @typedef {{ activity: ActivityName, group: AssetGroupItemName, self?: boolean, item?: string }} QAAction
-	 * @typedef {{ name: string, self: boolean, steps: QAAction[], gapSec: number }} QASequence
-	 * @typedef {{ favorites: QAAction[], recent: QAAction[], cooldownSec: number, scale?: number, sequences?: QASequence[] }} QASettings
+	 * @typedef {"chat" | "emote" | "whisper"} QAMsgMode
+	 * @typedef {{ text: string, mode: QAMsgMode }} QAMessage a chat message you wrote; whispers go to the current target
+	 * @typedef {QAAction | QAMessage} QAStep
+	 * @typedef {{ name: string, self: boolean, steps: QAStep[], gapSec: number }} QASequence
+	 * @typedef {{ favorites: QAAction[], recent: QAAction[], cooldownSec: number, scale?: number, sequences?: QASequence[], messages?: QAMessage[] }} QASettings
 	 */
 	/** @returns {QASettings} */
 	const DEFAULTS = () => ({ favorites: [], recent: [], cooldownSec: 1.5 });
@@ -71,6 +81,13 @@
 	 * @param {QAAction} b
 	 */
 	const sameAction = (a, b) => a.activity === b.activity && a.group === b.group && (a.item || "") === (b.item || "") && !!a.self === !!b.self;
+
+	/**
+	 * Message steps and presets have text; activity steps don't
+	 * @param {QAStep} s
+	 * @returns {s is QAMessage}
+	 */
+	const isMsg = (s) => typeof (/** @type {any} */ (s).text) === "string";
 
 	// ---------- game helpers ----------
 
@@ -109,6 +126,12 @@
 		return `${activityLabel(a.activity)} · ${groupLabel(target, a.group)}`;
 	}
 
+	/**
+	 * @param {QAStep} s
+	 * @param {Character | null} target
+	 */
+	const stepLabel = (s, target) => (isMsg(s) ? `${MODE_ICON[s.mode] || ""} ${s.text}` : actionLabel(s, target));
+
 	function roomCharacters() {
 		return CurrentScreen === "ChatRoom" && Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter : [];
 	}
@@ -135,24 +158,93 @@
 	/** @type {Map<string, number>} */
 	const lastRun = new Map();
 	/**
-	 * @param {QAAction} action
+	 * Runs an action or sends a message, unless the cooldown or the game says no (shown as a toast)
+	 * @param {QAStep} step
+	 * @param {Character | null} target
+	 * @returns {boolean} whether it went out
+	 */
+	function runAction(step, target) {
+		const wait = cooldownLeft(step, target);
+		if (wait > 0) return (ui.toast(`Wait ${Math.ceil(wait / 100) / 10} s before doing that again.`), false);
+		const err = runStep(step, target);
+		if (err) ui.toast(err);
+		return !err;
+	}
+
+	// The same message counts as a repeat wherever it goes in the room; a whisper only to the same person
+	/**
+	 * @param {QAStep} s
 	 * @param {Character | null} target
 	 */
-	function runAction(action, target) {
-		const wait = cooldownLeft(action, target);
-		if (wait > 0) return ui.toast(`Wait ${Math.ceil(wait / 100) / 10} s before doing that again.`);
-		const err = runNow(action, target);
-		if (err) ui.toast(err);
+	const stepKey = (s, target) =>
+		isMsg(s) ? `msg|${s.mode}|${s.mode === "whisper" ? target?.MemberNumber : ""}|${s.text.trim()}` : `${target?.MemberNumber}|${s.activity}|${s.group}|${s.item || ""}`;
+
+	/**
+	 * How long (ms) until this action may run on this person (or this message be sent) again
+	 * @param {QAStep} step
+	 * @param {Character | null} target
+	 */
+	function cooldownLeft(step, target) {
+		return Math.max(0.5, Number(settings.cooldownSec) || 1.5) * 1000 - (Date.now() - (lastRun.get(stepKey(step, target)) || 0));
 	}
 
 	/**
-	 * How long (ms) until this action may run on this person again
-	 * @param {QAAction} action
+	 * @param {QAStep} step
 	 * @param {Character | null} target
+	 * @returns {string | undefined} why it didn't run
 	 */
-	function cooldownLeft(action, target) {
-		const key = `${target?.MemberNumber}|${action.activity}|${action.group}|${action.item || ""}`;
-		return Math.max(0.5, Number(settings.cooldownSec) || 1.5) * 1000 - (Date.now() - (lastRun.get(key) || 0));
+	const runStep = (step, target) => (isMsg(step) ? sendNow(step, target) : runNow(step, target));
+
+	/**
+	 * findAllowed for actions, messageError for messages
+	 * @param {Character | null} target
+	 * @param {QAStep} s
+	 * @returns {{ error?: string }}
+	 */
+	function checkStep(target, s) {
+		if (!isMsg(s)) return findAllowed(target, s);
+		const error = messageError(s, target);
+		return error === undefined ? {} : { error };
+	}
+
+	/**
+	 * Why this message can't be sent right now (undefined: it can)
+	 * @param {QAMessage} m
+	 * @param {Character | null} target
+	 * @returns {string | undefined}
+	 */
+	function messageError(m, target) {
+		if (CurrentScreen !== "ChatRoom") return "You're not in a chat room.";
+		if (typeof ChatRoomSendChatMessage !== "function" || typeof ChatRoomSendEmote !== "function" || typeof ChatRoomSendWhisper !== "function")
+			return "This game version can't send messages from here.";
+		if (!m.text.trim()) return "The message is empty.";
+		if (m.mode === "whisper") {
+			if (!target) return "Your target isn't in this room right now.";
+			if (target.IsPlayer()) return "Pick someone in the Target menu to whisper to.";
+		}
+	}
+
+	/**
+	 * Sends through the game's own chat functions, the ones the chat box uses, so gag speech, owner rules,
+	 * forbidden words and whisper range apply as if you had typed it. Chat commands (/...) aren't run.
+	 * @param {QAMessage} m
+	 * @param {Character | null} target
+	 * @returns {string | undefined} why it wasn't sent
+	 */
+	function sendNow(m, target) {
+		const err = messageError(m, target);
+		if (err) return err;
+		const text = m.text.trim().slice(0, MAX_MSG_LEN);
+		if (m.mode === "whisper") {
+			const who = /** @type {Character} */ (target);
+			const res = ChatRoomSendWhisper(/** @type {number} */ (who.MemberNumber), text);
+			if (res === "target-out-of-range") return `${who.Name} is out of whisper range.`;
+			if (res !== true) return "Your target isn't in this room right now.";
+		} else if (m.mode === "emote") {
+			// The game drops one leading *; a second one makes it an action (no name in front)
+			ChatRoomSendEmote(text.startsWith("*") ? text : `*${text}`);
+		} else if (!ChatRoomSendChatMessage(text)) return "The game didn't send that (an owner rule or a forbidden word).";
+		lastRun.set(stepKey(m, target), Date.now());
 	}
 
 	/**
@@ -165,7 +257,7 @@
 		const res = findAllowed(target, action);
 		if (res.error !== undefined) return res.error;
 		if (!target) return;
-		lastRun.set(`${target.MemberNumber}|${action.activity}|${action.group}|${action.item || ""}`, Date.now());
+		lastRun.set(stepKey(action, target), Date.now());
 		// Same call the dialog makes when you click an activity
 		ActivityRun(Player, target, res.group, res.itemActivity);
 	}
@@ -173,11 +265,12 @@
 	// ---------- sequences ----------
 	// A short list of actions played in order on one person, a few seconds apart. You record one by doing the actions
 	// (here or through the game's dialog); nothing plays until you click it, and one click plays it once.
+	// Saved messages can be added as steps too (whispers go to the person it plays on).
 
 	/** @type {{ seq: QASequence, step: number, member: number | null, token: number } | null} */
 	let playing = null;
 	let playToken = 0;
-	/** @type {{ self: boolean, steps: QAAction[] } | null} */
+	/** @type {{ self: boolean, steps: QAStep[] } | null} */
 	let recording = null;
 
 	/**
@@ -205,7 +298,7 @@
 				if (wait > 0) await sleep(wait);
 				if (playing?.token !== token) return;
 				if (CurrentScreen !== "ChatRoom") return ui.toast(`"${seq.name}" stopped: you left the room.`);
-				const err = runNow(step, who);
+				const err = runStep(step, who);
 				if (err) return ui.toast(`"${seq.name}" stopped at step ${i + 1}: ${err}`);
 			}
 		} finally {
@@ -295,6 +388,11 @@
 .qa-step{display:flex;align-items:center;gap:4px;font-size:.9em}
 .qa-step .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qa-step .x{color:#aaa;cursor:pointer;flex:none}
+.qa-step .x:hover{color:#fff}
+.qa-step .x.no{visibility:hidden}
+.qa-step[draggable]{cursor:grab}
+.qa-step.drop,.qa-rec.drop,.qa-edit.drop{outline:2px dashed var(--bcd-accent,#c9a8ff);outline-offset:1px}
+.qa-msg .k{font-size:11px}
 .qa-row{display:flex;gap:3px}
 .qa-row>*{flex:1}
 #qa-toast{position:fixed;z-index:10003;left:50%;bottom:70px;transform:translateX(-50%);background:#3b2033;color:#fff;border:1px solid #a0507a;
@@ -325,10 +423,17 @@
 		let toastTimer;
 		/** @type {number | null} */
 		let dragging = null; // index into settings.favorites while a favorite is being dragged
+		// What's being dragged toward a sequence: a favorite, recent or saved message to add, or one of its own steps to move
+		/** @type {{ step: QAStep } | { steps: QAStep[], index: number } | null} */
+		let dragStep = null;
 		let optsOpen = false; // the ⚙ settings block
 		/** @type {QASequence | null} */
 		let editing = null; // the sequence open for editing (✎)
 		let recName = "";
+		let composeOpen = false; // the "Write a message" box
+		/** @type {QAMessage} */
+		const draft = { text: "", mode: "chat" };
+		let editingMsg = -1; // index into settings.messages open for editing (✎)
 
 		/** @param {string} msg */
 		function toast(msg) {
@@ -385,7 +490,7 @@
 			clearTimeout(refreshTimer);
 			refreshTimer = setTimeout(() => {
 				// Re-rendering would close a dropdown the user is in the middle of using
-				if (!bar || dragging != null || (bar.contains(document.activeElement) && /^(SELECT|INPUT)$/.test(document.activeElement?.tagName || ""))) return;
+				if (!bar || dragging != null || dragStep || (bar.contains(document.activeElement) && /^(SELECT|INPUT)$/.test(document.activeElement?.tagName || ""))) return;
 				render();
 			}, 50);
 		}
@@ -407,9 +512,11 @@
 			const favs = settings.favorites.filter((a) => !!a.self === isSelf);
 			const recent = settings.recent.filter((a) => !!a.self === isSelf && !settings.favorites.some((f) => sameAction(f, a)));
 
+			// Re-rendering replaces the message box: keep the cursor in it if you're typing
+			const ae = /** @type {HTMLInputElement | null} */ (document.activeElement);
+			const caret = ae?.id === "qa-msg" && bar.contains(ae) ? [ae.selectionStart, ae.selectionEnd] : null;
+
 			// One narrow column: target dropdown, then the actions one per line, so it covers as little of the room as possible
-			/** @param {Character} c */
-			const nameOf = (c) => (c.IsPlayer() ? "Me" : typeof CharacterNickname === "function" ? CharacterNickname(c) : c.Name);
 			bar.replaceChildren(...[
 				h("div", { class: "qa-head" }, "Target"),
 				h(
@@ -433,6 +540,8 @@
 				),
 				h("div", { class: "qa-head" }, "Favorites"),
 				h("div", { class: "qa-col" }, favs.length ? favs.map((a) => actionButton(a, settings.favorites.indexOf(a), true)) : h("span", { class: "qa-lbl" }, "Pin actions with ☆")),
+				h("div", { class: "qa-head" }, "Messages"),
+				renderMessages(),
 				h("div", { class: "qa-head" }, "Sequences"),
 				renderSequences(isSelf),
 				recent.length ? h("div", { class: "qa-head" }, "Recent") : null,
@@ -441,6 +550,187 @@
 				pickerOpen ? renderPicker() : null,
 				optsOpen ? renderOpts() : null
 			].filter((x) => x != null));
+			if (caret) focusComposer(caret);
+		}
+
+		/** @param {Character} c */
+		const nameOf = (c) => (c.IsPlayer() ? "Me" : typeof CharacterNickname === "function" ? CharacterNickname(c) : c.Name);
+
+		/** @param {(number | null)[]} [caret] */
+		function focusComposer(caret) {
+			const el = /** @type {HTMLInputElement | null} */ (document.getElementById("qa-msg"));
+			if (!el) return;
+			el.focus();
+			const end = el.value.length;
+			el.setSelectionRange(caret?.[0] ?? end, caret?.[1] ?? end);
+		}
+
+		// ---------- messages ----------
+		// Presets send with one click; whispers go to the current target. "+ Write a message" sends one now or saves it (☆).
+
+		function renderMessages() {
+			const msgs = (settings.messages ||= []);
+			const col = h("div", { class: "qa-col" });
+			msgs.forEach((m, i) => {
+				const err = messageError(m, target);
+				col.append(
+					h(
+						"button",
+						{
+							...stepDragSource(m),
+						class: `qa-act qa-msg${err ? " off" : ""}`,
+							title: err || `${modeLabel(m.mode)}: ${m.text}`,
+							onclick: (/** @type {MouseEvent} */ e) => {
+								if (/** @type {HTMLElement} */ (e.target).classList.contains("x")) return;
+								if (err) return toast(err);
+								runAction(m, target);
+								refreshSoon();
+							},
+						},
+						h("span", { class: "k" }, MODE_ICON[m.mode] || ""),
+						h("span", { class: "t" }, m.text),
+						h("span", { class: "x", title: "Edit", onclick: () => ((editingMsg = editingMsg === i ? -1 : i), render()) }, "✎")
+					)
+				);
+				if (editingMsg === i) col.append(renderMsgEdit(m, i));
+			});
+			col.append(
+				h(
+					"button",
+					{
+						class: "qa-wide",
+						onclick: () => {
+							composeOpen = !composeOpen;
+							render();
+							if (composeOpen) focusComposer();
+						},
+					},
+					composeOpen ? "Close message" : "+ Write a message"
+				)
+			);
+			if (composeOpen) col.append(renderComposer());
+			return col;
+		}
+
+		/** @param {QAMsgMode} mode */
+		function modeLabel(mode) {
+			if (mode !== "whisper") return MODE_NAME[mode];
+			return target && !target.IsPlayer() ? `Whisper to ${nameOf(target)}` : "Whisper (to the target)";
+		}
+
+		/**
+		 * @param {QAMsgMode} value
+		 * @param {(mode: QAMsgMode) => void} onPick
+		 */
+		function modeSelect(value, onPick) {
+			return h(
+				"select",
+				{
+					title: "Say it in the room, emote it (*...), or whisper it to whoever the Target menu has",
+					onchange: (/** @type {Event & { target: HTMLSelectElement }} */ e) => {
+						e.target.blur();
+						onPick(/** @type {QAMsgMode} */ (e.target.value));
+					},
+				},
+				/** @type {QAMsgMode[]} */ (["chat", "emote", "whisper"]).map((m) => h("option", { value: m, selected: m === value }, `${MODE_ICON[m]} ${modeLabel(m)}`))
+			);
+		}
+
+		/** @param {Record<string, any>} attrs */
+		const msgInput = (attrs) =>
+			h("input", {
+				type: "text",
+				maxlength: String(MAX_MSG_LEN),
+				// Keys typed here are ours: the game's chat shortcuts mustn't grab them
+				onkeyup: (/** @type {KeyboardEvent} */ e) => e.stopPropagation(),
+				onkeypress: (/** @type {KeyboardEvent} */ e) => e.stopPropagation(),
+				...attrs,
+			});
+
+		function renderComposer() {
+			const send = () => {
+				/** @type {QAMessage} */
+				const m = { text: draft.text.trim(), mode: draft.mode };
+				if (!m.text) return toast("Write something first.");
+				if (!runAction(m, target)) return;
+				draft.text = "";
+				render();
+				focusComposer();
+			};
+			const save = () => {
+				const msgs = (settings.messages ||= []);
+				const text = draft.text.trim();
+				if (!text) return toast("Write something first.");
+				if (msgs.some((m) => m.text === text && m.mode === draft.mode)) return toast("That message is already saved.");
+				if (msgs.length >= MAX_MSGS) return toast(`Up to ${MAX_MSGS} saved messages.`);
+				msgs.push({ text, mode: draft.mode });
+				draft.text = "";
+				saveSettings();
+				render();
+			};
+			return h(
+				"div",
+				{ class: "qa-edit" },
+				msgInput({
+					id: "qa-msg",
+					placeholder: draft.mode === "emote" ? "smiles (Enter sends)" : "Message (Enter sends)",
+					value: draft.text,
+					oninput: (/** @type {Event & { target: HTMLInputElement }} */ e) => (draft.text = e.target.value),
+					onkeydown: (/** @type {KeyboardEvent} */ e) => {
+						e.stopPropagation();
+						if (e.key === "Enter" && !e.isComposing) {
+							e.preventDefault();
+							send();
+						}
+					},
+				}),
+				modeSelect(draft.mode, (mode) => {
+					draft.mode = mode;
+					render();
+				}),
+				h("div", { class: "qa-row" }, h("button", { title: "Send it now", onclick: send }, "Send"), h("button", { title: "Save it as a one-click message (not sent)", onclick: save }, "☆ Save"))
+			);
+		}
+
+		/**
+		 * @param {QAMessage} m
+		 * @param {number} i
+		 */
+		function renderMsgEdit(m, i) {
+			const msgs = /** @type {QAMessage[]} */ (settings.messages);
+			return h(
+				"div",
+				{ class: "qa-edit" },
+				msgInput({
+					value: m.text,
+					onkeydown: (/** @type {KeyboardEvent & { target: HTMLInputElement }} */ e) => {
+						e.stopPropagation();
+						if (e.key === "Enter") e.target.blur();
+					},
+					onchange: (/** @type {Event & { target: HTMLInputElement }} */ e) => {
+						m.text = e.target.value.trim() || m.text;
+						saveSettings();
+						render();
+					},
+				}),
+				modeSelect(m.mode, (mode) => {
+					m.mode = mode;
+					saveSettings();
+					render();
+				}),
+				h("div", { class: "qa-lbl" }, "Sequences keep their own copy."),
+				h(
+					"div",
+					{ class: "qa-row" },
+					h("button", { onclick: () => ((editingMsg = -1), render()) }, "Done"),
+					confirmDelete(() => {
+						msgs.splice(i, 1);
+						editingMsg = -1;
+						saveSettings();
+						render();
+					})
+				)
+			);
 		}
 
 		/**
@@ -456,11 +746,12 @@
 					draggable: "true",
 					ondragstart: (/** @type {DragEvent} */ e) => {
 						dragging = favIndex;
+						dragStep = { step: a }; // can also go into a sequence that's open
 						if (!e.dataTransfer) return;
-						e.dataTransfer.effectAllowed = "move";
+						e.dataTransfer.effectAllowed = "copyMove";
 						e.dataTransfer.setData("text/plain", String(favIndex));
 					},
-					ondragend: () => (dragging = null),
+					ondragend: () => ((dragging = null), (dragStep = null)),
 					ondragover: (/** @type {DragEvent & { currentTarget: HTMLElement }} */ e) => {
 						if (dragging == null || dragging === favIndex) return;
 						e.preventDefault();
@@ -473,7 +764,7 @@
 						dragging = null;
 					},
 				}
-				: {};
+				: stepDragSource(a);
 			return h(
 				"button",
 				{
@@ -502,7 +793,7 @@
 			const col = h("div", { class: "qa-col" });
 			for (const q of seqs) {
 				const isPlaying = playing?.seq === q;
-				const blocked = q.steps.map((a) => findAllowed(target, a)).find((r) => r.error !== undefined);
+				const blocked = q.steps.map((s) => checkStep(target, s)).find((r) => r.error !== undefined);
 				col.append(
 					h(
 						"button",
@@ -510,7 +801,7 @@
 							class: `qa-act qa-seq${isPlaying ? " play" : ""}${!isPlaying && blocked ? " off" : ""}`,
 							title: isPlaying
 								? "Click to stop"
-								: `${q.steps.map((a, i) => `${i + 1}. ${actionLabel(a, target)}`).join("\n")}\n${q.gapSec} s apart${blocked?.error ? `\n\nNot possible right now: ${blocked.error}` : ""}`,
+								: `${q.steps.map((s, i) => `${i + 1}. ${stepLabel(s, target)}`).join("\n")}\n${q.gapSec} s apart${blocked?.error ? `\n\nNot possible right now: ${blocked.error}` : ""}`,
 							onclick: (/** @type {MouseEvent} */ e) => {
 								if (/** @type {HTMLElement} */ (e.target).classList.contains("x")) return;
 								if (isPlaying) return stopSequence();
@@ -532,7 +823,7 @@
 						"button",
 						{
 							class: "qa-wide",
-							title: `Do the actions in order, here or through the game's dialog, then save. Up to ${MAX_SEQ_STEPS} steps.`,
+							title: `Do the actions in order, here or through the game's dialog, or drag Favorites, Recent and Messages in, then save. Up to ${MAX_SEQ_STEPS} steps.`,
 							onclick: () => {
 								if (playing) stopSequence();
 								recording = { self: isSelf, steps: [] };
@@ -547,15 +838,180 @@
 			return col;
 		}
 
+		// ---------- editing a sequence's steps ----------
+		// Steps are dragged to reorder (or moved with ▲▼); a favorite, recent or saved message dragged onto a step goes in
+		// before it, dropped anywhere else in the box it goes at the end.
+
+		/**
+		 * Makes a favorite, recent or saved message draggable into a sequence (a copy goes in)
+		 * @param {QAStep} step
+		 */
+		function stepDragSource(step) {
+			return {
+				draggable: "true",
+				ondragstart: (/** @type {DragEvent} */ e) => {
+					dragStep = { step };
+					if (!e.dataTransfer) return;
+					e.dataTransfer.effectAllowed = "copy";
+					e.dataTransfer.setData("text/plain", "qa-step");
+				},
+				ondragend: () => (dragStep = null),
+			};
+		}
+
+		/**
+		 * Adds a copy of a step; says why not when it doesn't fit this sequence
+		 * @param {QAStep[]} steps
+		 * @param {boolean} self whether the sequence is on yourself
+		 * @param {QAStep} step
+		 * @param {number} [at] insert before this step (default: at the end)
+		 */
+		function addStep(steps, self, step, at = steps.length) {
+			if (steps.length >= MAX_SEQ_STEPS) return (toast(`Up to ${MAX_SEQ_STEPS} steps.`), false);
+			if (isMsg(step)) {
+				if (self && step.mode === "whisper") return (toast("A whisper needs someone else: add it to a sequence on others."), false);
+				steps.splice(at, 0, { text: step.text, mode: step.mode });
+			} else {
+				if (!!step.self !== self) return (toast(self ? "This sequence is on yourself: that action is on others." : "This sequence is on others: that action is on yourself."), false);
+				steps.splice(at, 0, { ...step });
+			}
+			return true;
+		}
+
+		/**
+		 * @param {QAStep[]} steps
+		 * @param {number} from
+		 * @param {number} to
+		 */
+		function moveStep(steps, from, to) {
+			if (from === to || !steps[from] || to < 0 || to >= steps.length) return false;
+			const [s] = steps.splice(from, 1);
+			steps.splice(to, 0, s);
+			return true;
+		}
+
+		/**
+		 * What a drop does to these steps (false: nothing)
+		 * @param {QAStep[]} steps
+		 * @param {boolean} self
+		 * @param {number} [at] the step dropped on (default: the end)
+		 */
+		function dropStep(steps, self, at) {
+			const d = dragStep;
+			dragStep = null;
+			if (!d) return false;
+			if ("steps" in d) return d.steps === steps && moveStep(steps, d.index, at ?? steps.length - 1);
+			return addStep(steps, self, d.step, at);
+		}
+
+		/** @param {QAStep[]} steps */
+		const canDrop = (steps) => !!dragStep && (!("steps" in dragStep) || dragStep.steps === steps);
+
+		/**
+		 * The recording / edit box: drop target for steps from Favorites, Recent and Messages
+		 * @param {QAStep[]} steps
+		 * @param {boolean} self
+		 * @param {() => void} onChange
+		 */
+		function dropZone(steps, self, onChange) {
+			return {
+				ondragover: (/** @type {DragEvent & { currentTarget: HTMLElement }} */ e) => {
+					if (!canDrop(steps)) return;
+					e.preventDefault();
+					e.currentTarget.classList.add("drop");
+				},
+				ondragleave: (/** @type {DragEvent & { currentTarget: HTMLElement }} */ e) => e.currentTarget.classList.remove("drop"),
+				ondrop: (/** @type {DragEvent & { currentTarget: HTMLElement }} */ e) => {
+					e.preventDefault();
+					e.currentTarget.classList.remove("drop");
+					dropStep(steps, self) ? onChange() : render();
+				},
+			};
+		}
+
+		/**
+		 * One row per step: drag to reorder, ▲▼ to move, × to remove
+		 * @param {QAStep[]} steps
+		 * @param {boolean} self
+		 * @param {() => void} onChange
+		 * @param {number} minSteps a saved sequence keeps at least one step
+		 */
+		function stepRows(steps, self, onChange, minSteps) {
+			/**
+			 * @param {string} label
+			 * @param {string} title
+			 * @param {boolean} show
+			 * @param {() => boolean | void} act
+			 */
+			const ctl = (label, title, show, act) =>
+				h("span", { class: `x${show ? "" : " no"}`, title, onclick: () => show && act() !== false && onChange() }, label);
+			return steps.map((s, i) =>
+				h(
+					"div",
+					{
+						class: "qa-step",
+						draggable: "true",
+						title: "Drag to move",
+						ondragstart: (/** @type {DragEvent} */ e) => {
+							dragStep = { steps, index: i };
+							if (!e.dataTransfer) return;
+							e.dataTransfer.effectAllowed = "move";
+							e.dataTransfer.setData("text/plain", "qa-step");
+						},
+						ondragend: () => (dragStep = null),
+						ondragover: (/** @type {DragEvent & { currentTarget: HTMLElement }} */ e) => {
+							if (!canDrop(steps)) return;
+							e.preventDefault();
+							e.stopPropagation();
+							e.currentTarget.classList.add("drop");
+						},
+						ondragleave: (/** @type {DragEvent & { currentTarget: HTMLElement }} */ e) => e.currentTarget.classList.remove("drop"),
+						ondrop: (/** @type {DragEvent} */ e) => {
+							e.preventDefault();
+							e.stopPropagation(); // not the box's "add at the end" too
+							dropStep(steps, self, i) ? onChange() : render();
+						},
+					},
+					h("span", { class: "t", title: stepLabel(s, target) }, `${i + 1}. ${stepLabel(s, target)}`),
+					ctl("▲", "Move up", i > 0, () => moveStep(steps, i, i - 1)),
+					ctl("▼", "Move down", i < steps.length - 1, () => moveStep(steps, i, i + 1)),
+					ctl("×", "Remove this step", steps.length > minSteps, () => void steps.splice(i, 1))
+				)
+			);
+		}
+
+		/**
+		 * A dropdown of saved messages to add as a step (the same as dragging one in)
+		 * @param {QAStep[]} steps
+		 * @param {boolean} self
+		 * @param {() => void} onChange
+		 */
+		function addMessageStep(steps, self, onChange) {
+			const msgs = settings.messages || [];
+			if (!msgs.length) return h("span", { class: "qa-lbl" }, "Saved messages (☆) can be added as steps too.");
+			return h(
+				"select",
+				{
+					title: "Add a saved message as the last step",
+					onchange: (/** @type {Event & { target: HTMLSelectElement }} */ e) => {
+						const m = msgs[Number(e.target.value)];
+						e.target.blur();
+						m && addStep(steps, self, m) ? onChange() : render();
+					},
+				},
+				h("option", { value: "", selected: true }, "+ Add a message step"),
+				msgs.map((m, i) => h("option", { value: String(i) }, `${MODE_ICON[m.mode] || ""} ${m.text.length > 40 ? `${m.text.slice(0, 40)}…` : m.text}`))
+			);
+		}
+
 		function renderRecording() {
-			const rec = /** @type {{ self: boolean, steps: QAAction[] }} */ (recording);
+			const rec = /** @type {{ self: boolean, steps: QAStep[] }} */ (recording);
 			return h(
 				"div",
-				{ class: "qa-rec" },
-				h("span", { class: "qa-lbl" }, h("b", {}, "● Recording"), ` ${rec.steps.length} step${rec.steps.length === 1 ? "" : "s"}: do the actions now`),
-				rec.steps.map((a, i) =>
-					h("div", { class: "qa-step" }, h("span", { class: "t" }, `${i + 1}. ${actionLabel(a, target)}`), h("span", { class: "x", title: "Remove", onclick: () => (rec.steps.splice(i, 1), render()) }, "×"))
-				),
+				{ class: "qa-rec", ...dropZone(rec.steps, rec.self, render) },
+				h("span", { class: "qa-lbl" }, h("b", {}, "● Recording"), ` ${rec.steps.length} step${rec.steps.length === 1 ? "" : "s"}: do the actions now, or drag them in`),
+				stepRows(rec.steps, rec.self, render, 0),
+				addMessageStep(rec.steps, rec.self, render),
 				h("input", { type: "text", placeholder: "Name", maxlength: "30", value: recName, oninput: (/** @type {Event & { target: HTMLInputElement }} */ e) => (recName = e.target.value) }),
 				h(
 					"div",
@@ -583,9 +1039,10 @@
 		/** @param {QASequence} q */
 		function renderEdit(q) {
 			const list = /** @type {QASequence[]} */ (settings.sequences);
+			const changed = () => (saveSettings(), render());
 			return h(
 				"div",
-				{ class: "qa-edit" },
+				{ class: "qa-edit", ...dropZone(q.steps, !!q.self, changed) },
 				h("input", {
 					type: "text",
 					maxlength: "30",
@@ -596,14 +1053,9 @@
 						render();
 					},
 				}),
-				q.steps.map((a, i) =>
-					h(
-						"div",
-						{ class: "qa-step" },
-						h("span", { class: "t" }, `${i + 1}. ${actionLabel(a, target)}`),
-						q.steps.length > 1 ? h("span", { class: "x", title: "Remove this step", onclick: () => (q.steps.splice(i, 1), saveSettings(), render()) }, "×") : null
-					)
-				),
+				stepRows(q.steps, !!q.self, changed, 1),
+				addMessageStep(q.steps, !!q.self, changed),
+				h("div", { class: "qa-lbl" }, "Drag Favorites, Recent or Messages here to add them."),
 				h(
 					"label",
 					{ class: "qa-lbl", title: "Time between two steps" },

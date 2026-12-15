@@ -12,12 +12,21 @@ without opening the character dialog and hunting through body zones every time.
 - **Favorites**: pinned actions, one click each. `Alt+1`..`Alt+9` fire the first nine in order;
   drag a favorite onto another to reorder them (and so re-assign the hotkeys). Up to 30
   favorites each for "on myself" and "on others".
-- **Sequences**: a few actions played in order with one click, such as kiss → caress → whisper.
+- **Messages**: **+ Write a message** to send your own text: **Say** (normal chat), **Emote** (`*`;
+  start with `*` for an action without your name) or **Whisper** to the current target (not possible
+  while the target is "Me"). Enter or **Send** sends it now; **☆ Save** keeps it as a one-click message
+  (✎ edits its text or kind, or deletes it). Up to 30 saved messages. Messages go through the game's own
+  chat functions, so gag speech, owner rules, forbidden words and whisper range apply as if you'd typed
+  them; chat commands (`/...`) aren't run. The cooldown applies here too.
+- **Sequences**: a few steps played in order with one click, such as kiss → caress → whisper.
   **● Record** (on yourself or on others, whichever the target is), do the actions here or through the
-  game's dialog, name it and **Save**. **▶** plays it on your current target, 3 s between steps (✎
-  changes the gap to 1–12 s, renames it, removes steps or deletes it). Click it again to stop. It stops
-  on its own if the target leaves or a step isn't possible, and always plays on the person it started
-  on. Up to 12 steps, 15 sequences each for "on myself" and "on others".
+  game's dialog, or drag Favorites, Recent and saved Messages into the box (onto a step to put it in
+  front of that step), name it and **Save**. **+ Add a message step** adds a saved message too.
+  **▶** plays it on your current target, 3 s between steps (✎ changes the gap to 1–12 s, renames it,
+  adds, removes or reorders steps, or deletes it). Drag a step, or use ▲ ▼, to move it. Click it
+  again to stop. It stops on its own if the target leaves or a step isn't possible, and always plays
+  on the person it started on (whisper steps go to them; they can't be in a sequence on yourself). Up
+  to 12 steps, 15 sequences each for "on myself" and "on others".
 - **Recent**: the last activities you did, including ones done through the normal dialog. Click
   to repeat, ☆ to pin.
 - **+ Find an action**: pick a body zone and see every activity possible on the target right now.
@@ -35,7 +44,7 @@ behave exactly as if you'd clicked through the dialog.
 - The header shows who you're targeting. **A− / A+** scale the text and buttons (70–160%).
 - It only shows in chat rooms. It needs `bc-dock.js` (the loader requires it), not the other add-ons.
 
-Favorites, sequences, recents and text size are saved in your account's
+Favorites, saved messages, sequences, recents and text size are saved in your account's
 `ExtensionSettings.QuickActions`, so they follow you across browsers.
 
 ## Rules
@@ -48,6 +57,8 @@ to be usable for spam:
 - **No spam.** The same action on the same person can't be repeated faster than the cooldown
   (1.5 s by default; ⚙ in the panel header), and holding Alt+number doesn't auto-repeat. A sequence's
   steps are at least 1 s apart and also wait out that cooldown; one click plays it once, never on a loop.
+- **Only what you'd type.** Messages use the game's own chat functions with its own checks, and the
+  same message can't be repeated faster than the cooldown.
 - **Only when you act.** Nothing runs by itself. A future auto-react would only answer things done
   to you, at most once per cooldown.
 
