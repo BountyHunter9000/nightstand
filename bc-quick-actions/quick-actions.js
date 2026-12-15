@@ -9,7 +9,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_QuickActions", fullName: "Nightstand: Quick Actions", version: "0.7.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-quick-actions" };
+	const MOD_INFO = { name: "NS_QuickActions", fullName: "Nightstand: Quick Actions", version: "0.7.1", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-quick-actions" };
 	const TAG = "[QuickActions]";
 	const SETTINGS_KEY = "QuickActions";
 	const MAX_RECENT = 10;
@@ -284,23 +284,42 @@
 		const member = target.IsPlayer() ? null : (target.MemberNumber ?? null);
 		playing = { seq, step: 0, member, token };
 		ui.refreshSoon();
+		// A step that isn't possible right now (gagged, arms tied, ...) is skipped, without waiting the gap for it;
+		// only you or them leaving the room stops the sequence
+		/** @type {number[]} */
+		const skipped = [];
+		let ran = 0;
+		// The same person throughout: if they leave, the sequence stops instead of going to someone else
+		const person = () => (member == null ? Player : roomCharacters().find((c) => c.MemberNumber === member) || null);
+		const gone = () => {
+			if (CurrentScreen !== "ChatRoom") return `"${seq.name}" stopped: you left the room.`;
+			if (!person()) return `"${seq.name}" stopped: your target left.`;
+		};
 		try {
 			for (let i = 0; i < seq.steps.length; i++) {
 				if (playing?.token !== token) return;
+				const step = seq.steps[i];
+				let why = gone();
+				if (why) return ui.toast(why);
+				if (checkStep(person(), step).error !== undefined) {
+					skipped.push(i + 1);
+					continue;
+				}
 				playing.step = i;
 				ui.refreshSoon();
-				if (i > 0) await sleep(Math.max(1, Number(seq.gapSec) || 3) * 1000);
+				if (ran > 0) await sleep(Math.max(1, Number(seq.gapSec) || 3) * 1000);
 				if (playing?.token !== token) return;
-				// The same person throughout: if they leave, the sequence stops instead of going to someone else
-				const who = member == null ? Player : roomCharacters().find((c) => c.MemberNumber === member) || null;
-				const step = seq.steps[i];
-				const wait = cooldownLeft(step, who);
+				const wait = cooldownLeft(step, person());
 				if (wait > 0) await sleep(wait);
 				if (playing?.token !== token) return;
-				if (CurrentScreen !== "ChatRoom") return ui.toast(`"${seq.name}" stopped: you left the room.`);
-				const err = runStep(step, who);
-				if (err) return ui.toast(`"${seq.name}" stopped at step ${i + 1}: ${err}`);
+				why = gone();
+				if (why) return ui.toast(why);
+				// Things may have changed during the wait: still skip rather than stop
+				if (runStep(step, person())) skipped.push(i + 1);
+				else ran++;
 			}
+			if (!ran) ui.toast(`"${seq.name}": none of its steps is possible right now.`);
+			else if (skipped.length) ui.toast(`"${seq.name}": skipped step${skipped.length > 1 ? "s" : ""} ${skipped.join(", ")} (not possible right now).`);
 		} finally {
 			if (playing?.token === token) playing = null;
 			ui.refreshSoon();
@@ -793,15 +812,19 @@
 			const col = h("div", { class: "qa-col" });
 			for (const q of seqs) {
 				const isPlaying = playing?.seq === q;
-				const blocked = q.steps.map((s) => checkStep(target, s)).find((r) => r.error !== undefined);
+				// Steps that aren't possible are skipped when it plays; it's only greyed out when none is
+				const errs = q.steps.map((s) => checkStep(target, s).error);
+				const blocked = !!target && errs.every((e) => e !== undefined);
 				col.append(
 					h(
 						"button",
 						{
-							class: `qa-act qa-seq${isPlaying ? " play" : ""}${!isPlaying && blocked ? " off" : ""}`,
+							class: `qa-act qa-seq${isPlaying ? " play" : ""}${!isPlaying && (blocked || !target) ? " off" : ""}`,
 							title: isPlaying
 								? "Click to stop"
-								: `${q.steps.map((s, i) => `${i + 1}. ${stepLabel(s, target)}`).join("\n")}\n${q.gapSec} s apart${blocked?.error ? `\n\nNot possible right now: ${blocked.error}` : ""}`,
+								: !target
+									? "Your target isn't in this room right now."
+									: `${q.steps.map((s, i) => `${i + 1}. ${stepLabel(s, target)}${errs[i] !== undefined ? ` (skipped: ${errs[i]})` : ""}`).join("\n")}\n${q.gapSec} s apart${blocked ? "\n\nNone of its steps is possible right now." : ""}`,
 							onclick: (/** @type {MouseEvent} */ e) => {
 								if (/** @type {HTMLElement} */ (e.target).classList.contains("x")) return;
 								if (isPlaying) return stopSequence();

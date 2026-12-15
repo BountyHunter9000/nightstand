@@ -24,8 +24,10 @@ without opening the character dialog and hunting through body zones every time.
   front of that step), name it and **Save**. **+ Add a message step** adds a saved message too.
   **▶** plays it on your current target, 3 s between steps (✎ changes the gap to 1–12 s, renames it,
   adds, removes or reorders steps, or deletes it). Drag a step, or use ▲ ▼, to move it. Click it
-  again to stop. It stops on its own if the target leaves or a step isn't possible, and always plays
-  on the person it started on (whisper steps go to them; they can't be in a sequence on yourself). Up
+  again to stop. A step that isn't possible right now (gagged, arms tied, ...) is skipped, with no
+  gap for it, and a note afterwards says which; hovering the sequence shows which steps would be
+  skipped, and it's only greyed out when none is possible. It stops on its own if you or the target
+  leave the room, and always plays on the person it started on (whisper steps go to them; they can't be in a sequence on yourself). Up
   to 12 steps, 15 sequences each for "on myself" and "on others".
 - **Recent**: the last activities you did, including ones done through the normal dialog. Click
   to repeat, ☆ to pin.
