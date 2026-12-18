@@ -132,6 +132,11 @@ Saved outfits keep restraints too: a profile with restraints offers **Save outfi
 and **Save without restraints**, and **Save my current outfit** includes yours. The outfit tools
 then have **Copy outfit + restraints code** next to the outfit and full-look codes.
 
+**View my current outfit** (above the saved outfits) shows what you have on right now the way a saved outfit is
+shown: the preview (outfit and outfit + restraints side by side when you're wearing restraints), the item tables,
+the Copy code buttons and **Save outfit**. It's a snapshot from when you opened it; **↻ Retake** looks again. It only
+reads your appearance: nothing is put on you and nothing goes to the room.
+
 **👤 Preview on me** (a profile's Appearance tab, and saved outfits, when you may copy the outfit) redraws the
 preview as your own body (skin, hair, eyes) wearing that outfit. Only the picture changes; nothing is put on you. Click
 again for the original. **Import outfit code** (above the saved outfits) puts a wardrobe code on you.

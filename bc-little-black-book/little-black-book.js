@@ -11,7 +11,7 @@
 (async () => {
 
 	// ModSDK: the full name groups the add-ons as "Nightstand: …" in mod lists, with a link to the add-on's folder
-	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.7.3", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
+	const MOD_INFO = { name: "NS_BlackBook", fullName: "Nightstand: Little Black Book", version: "1.8.0", repository: "https://github.com/BountyHunter9000/nightstand/tree/main/bc-little-black-book" };
 	const TAG = "[BlackBook]";
 	// Server events that carry a full character payload (the others are partial deltas)
 	const FULL_SYNC_EVENTS = new Set(["ChatRoomSync", "ChatRoomSyncMemberJoin", "ChatRoomSyncCharacter", "ChatRoomSyncSingle"]);
@@ -2856,6 +2856,7 @@ mark{background:#c2185b;color:#fff;border-radius:2px}
 							},
 							"★ Favorites"
 						),
+						h("button", { title: "See what you're wearing right now, the way saved outfits are shown: preview, items and codes. Nothing is put on you.", onclick: viewMyOutfit }, "View my current outfit"),
 						h("button", { title: "Save what you're wearing right now, restraints included (no locks; crafted ones as the plain item)", onclick: saveMyOutfit }, "Save my current outfit"),
 						h("button", { title: "Paste an outfit code (wardrobe Copy/Paste format) to import it", onclick: importOutfitCode }, "Import outfit code")
 					);
@@ -5959,6 +5960,10 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		/** @type {number | null} */
 		let outfitSel = null;
 		let outfitFavOnly = false;
+		// outfitSel for "View my current outfit": what you had on when you opened it (Retake updates it)
+		const OUTFIT_CURRENT = -1;
+		/** @type {{ snap: LBBSnapshot, at: number } | null} */
+		let currentLook = null;
 
 		/**
 		 * @param {LBBSnapshot} snap
@@ -5983,9 +5988,10 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		/**
 		 * @param {any} d
 		 * @param {LBBProfile} rec
+		 * @param {LBBSnapshot} [taken] an existing snapshot to save instead of taking one from d
 		 */
-		function saveOutfitButton(d, rec) {
-			const snap = snapshotOutfit(d);
+		function saveOutfitButton(d, rec, taken) {
+			const snap = taken || snapshotOutfit(d);
 			const who = rec.nickname || rec.name || `#${rec.member}`;
 			const make = (/** @type {string} */ label, /** @type {string} */ title, /** @type {boolean} */ withRestraints) => {
 				const keep = withRestraints ? snap : { ...snap, restraints: [] };
@@ -6050,10 +6056,23 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			}
 		}
 
+		// Your appearance right now, as a snapshot like a saved outfit's (no locks; crafted restraints as the plain item)
+		function snapshotMe() {
+			return snapshotOutfit({ AssetFamily: Player.AssetFamily, Appearance: typeof ServerAppearanceBundle === "function" ? ServerAppearanceBundle(Player.Appearance) : [] });
+		}
+
+		// Shows the current look in the outfit view; only reads Player.Appearance, never changes it or tells the room
+		function viewMyOutfit() {
+			currentLook = { snap: snapshotMe(), at: Date.now() };
+			outfitSel = OUTFIT_CURRENT;
+			renderList();
+			renderDetail();
+		}
+
 		async function saveMyOutfit() {
 			const who = typeof CharacterNickname === "function" ? CharacterNickname(Player) : Player.Name;
 			const rec = await saveOutfit(
-				snapshotOutfit({ AssetFamily: Player.AssetFamily, Appearance: typeof ServerAppearanceBundle === "function" ? ServerAppearanceBundle(Player.Appearance) : [] }),
+				snapshotMe(),
 				`My outfit · ${new Date().toLocaleDateString()}`,
 				{ member: me(), name: who }
 			);
@@ -6104,8 +6123,48 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			);
 		}
 
+		// "View my current outfit": the saved-outfit view for what you have on, with Copy and Save but no Wear (it's
+		// already on you) and no "on me" switch (it is you)
+		/** @param {HTMLElement} el */
+		function renderCurrentOutfit(el) {
+			if (!currentLook) currentLook = { snap: snapshotMe(), at: Date.now() };
+			const { snap, at } = currentLook;
+			const fam = snap.family || Player.AssetFamily;
+			const cv = snap.restraints.length
+				? previewPairWithOnMe(outfitBundle(/** @type {LBBOutfit} */ ({ ...snap, restraints: [] })), outfitBundle(/** @type {LBBOutfit} */ (snap)), fam, false, false).el
+				: previewWithOnMe(outfitBundle(/** @type {LBBOutfit} */ (snap)), fam, false).cv;
+			const who = typeof CharacterNickname === "function" ? CharacterNickname(Player) : Player.Name;
+			el.replaceChildren(
+				h(
+					"div",
+					{ style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
+					h("h3", { style: "margin:0" }, "What I'm wearing now"),
+					h("span", { class: "fm-muted" }, `as of ${fmtDate(at)}`),
+					h("span", { style: "flex:1" }),
+					h("button", { title: "Look again: picks up anything you've changed since", onclick: viewMyOutfit }, "↻ Retake"),
+					saveOutfitButton(null, /** @type {LBBProfile} */ (/** @type {unknown} */ ({ member: me(), nickname: who })), snap)
+				),
+				h(
+					"div",
+					{ class: "fm-with-preview" },
+					h(
+						"div",
+						{ style: "flex:1;min-width:260px" },
+						h("h3", {}, `Pieces (${snap.pieces.length})`),
+						outfitTools(snap),
+						snap.pieces.length ? piecesTable(snap.pieces, false) : h("p", { class: "fm-muted" }, "No clothing pieces on right now."),
+						snap.restraints.length ? h("h3", {}, `Restraints (${snap.restraints.length})`) : null,
+						snap.restraints.length ? restraintTools(snap, false) : null,
+						snap.restraints.length ? restraintsTable(snap.restraints, false) : null
+					),
+					previewColumn(cv, null)
+				)
+			);
+		}
+
 		/** @param {HTMLElement} el */
 		function renderOutfit(el) {
+			if (outfitSel === OUTFIT_CURRENT) return renderCurrentOutfit(el);
 			const o = savedOutfits.find((x) => x.id === outfitSel);
 			if (!o) return el.replaceChildren(h("p", { class: "fm-muted" }, "Pick a saved outfit on the left. Save outfits from a profile's Appearance tab, or save your own."));
 			const access = outfitAccess(o.from, o.from != null ? records.get(o.from)?.data : undefined);
