@@ -5942,7 +5942,7 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 		}
 
 		// A saved outfit as a full appearance: the full look, with the pieces (and their options) laid over it
-		/** @param {LBBOutfit} o a saved outfit */
+		/** @param {{ full: LBBLook[], pieces: LBBPiece[], restraints?: LBBPiece[] }} o a saved outfit or a snapshot */
 		function outfitBundle(o) {
 			/** @type {Map<string, any>} */
 			const byGroup = new Map(o.full.map((r) => [r.G, { Group: r.G, Name: r.A, Color: r.C }]));
@@ -6131,8 +6131,8 @@ header{border-bottom:1px solid #444;margin-bottom:1em;padding-bottom:.5em;white-
 			const { snap, at } = currentLook;
 			const fam = snap.family || Player.AssetFamily;
 			const cv = snap.restraints.length
-				? previewPairWithOnMe(outfitBundle(/** @type {LBBOutfit} */ ({ ...snap, restraints: [] })), outfitBundle(/** @type {LBBOutfit} */ (snap)), fam, false, false).el
-				: previewWithOnMe(outfitBundle(/** @type {LBBOutfit} */ (snap)), fam, false).cv;
+				? previewPairWithOnMe(outfitBundle({ ...snap, restraints: [] }), outfitBundle(snap), fam, false, false).el
+				: previewWithOnMe(outfitBundle(snap), fam, false).cv;
 			const who = typeof CharacterNickname === "function" ? CharacterNickname(Player) : Player.Name;
 			el.replaceChildren(
 				h(
