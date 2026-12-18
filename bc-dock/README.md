@@ -61,6 +61,9 @@ game tabs can be told apart: **(3) Sky · Bondage Club**. The game's own count o
 front. Logged out, the tab says Bondage Club as usual. Switch it off in **⚙ → Browser tab → Character name in the
 tab**.
 
+Bondage Club R135 and later name the tab themselves (**(3) Sky • Bondage Club**). The dock sees that and doesn't add
+the name a second time; markers still go in front, e.g. **🔕 Sky • Bondage Club**.
+
 Add-ons can put a small marker in front of the name: Quiet shows **🔕** while the tab is muted, and Vibe Link
 shows **〰** while it's connected to Intiface, e.g. **🔕〰 Sky · Bondage Club**.
 

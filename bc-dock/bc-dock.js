@@ -9,7 +9,7 @@
 "use strict";
 
 (() => {
-	const VERSION = 25; // 3: add-on versions in the header, tooltips and ⚙; 4: per-panel minWidth/maxWidth; 5: steps aside for game popups; 6: slimmer ⚙ panel; 7: themes; 8: Royal (blue/gold); 9: says when the dev folder moved; 10: developer tools only when a loader turns them on; 11: Little Black Book; 12: Afterglow in the developer reload; 13: character name in the browser tab, title markers for add-ons, Quiet, Held Remote and Vibe Fix in the developer reload; 14: the Nightstand loader (⚙ → Add-ons, a version for each add-on); 15: checks for add-on updates every 24 h and points them out on ⚙; 16: a Nightstand page in the game's Preferences → Extensions, test versions (⚙ → Show test versions); 17: no stray "null" in ⚙ and the Preferences page; 18: floating windows (drag a panel's title bar off the rail); 19: steps aside for the game's toast notices (R134 beeps), code cleanup; 20: renamed Nightstand (was BC Toolkit); 21: the repository's name comes from toolkit.json ("repo"), so a renamed repository needs only a new list; 22: the repository is BountyHunter9000/nightstand (was bc-toolkit); 23: panels with a height (Little Black Book) fill a window of that height, and their bottom edge (and a floating window's corner) resizes it; 24: the game's toast notices (beeps) show above the dock instead of the dock fading out for them; 25: panels can be made as wide as the window (less the rail), not just 70% of it
+	const VERSION = 26; // 3: add-on versions in the header, tooltips and ⚙; 4: per-panel minWidth/maxWidth; 5: steps aside for game popups; 6: slimmer ⚙ panel; 7: themes; 8: Royal (blue/gold); 9: says when the dev folder moved; 10: developer tools only when a loader turns them on; 11: Little Black Book; 12: Afterglow in the developer reload; 13: character name in the browser tab, title markers for add-ons, Quiet, Held Remote and Vibe Fix in the developer reload; 14: the Nightstand loader (⚙ → Add-ons, a version for each add-on); 15: checks for add-on updates every 24 h and points them out on ⚙; 16: a Nightstand page in the game's Preferences → Extensions, test versions (⚙ → Show test versions); 17: no stray "null" in ⚙ and the Preferences page; 18: floating windows (drag a panel's title bar off the rail); 19: steps aside for the game's toast notices (R134 beeps), code cleanup; 20: renamed Nightstand (was BC Toolkit); 21: the repository's name comes from toolkit.json ("repo"), so a renamed repository needs only a new list; 22: the repository is BountyHunter9000/nightstand (was bc-toolkit); 23: panels with a height (Little Black Book) fill a window of that height, and their bottom edge (and a floating window's corner) resizes it; 24: the game's toast notices (beeps) show above the dock instead of the dock fading out for them; 25: panels can be made as wide as the window (less the rail), not just 70% of it; 26: no second name in the browser tab on R135, which names the tab itself (markers like Quiet's 🔕 still go in front)
 	const prev = window.BCDock;
 	if (prev && prev.version >= VERSION && !window.__bcDockReload) return;
 	delete window.__bcDockReload;
@@ -150,6 +150,7 @@
 	// any markers add-ons ask for in front of it (Quiet's 🔕). The game writes the title itself (NotificationTitleUpdate,
 	// as "(3) Bondage Club"); the dock watches the <title> and adds the name right after each write. Watching isn't
 	// slowed in a background tab, the way timers are, and needs no hook in the game. Off: ⚙ → Character name in the tab.
+	// Bondage Club R135 puts the name in the tab itself ("(3) Sky • Bondage Club"); then the dock adds only the markers.
 	/** @type {Map<string, string>} */
 	const titleMarks = new Map(prev?._titleMarks?.() || []); // add-on id -> marker text
 	/** @type {string | null} */
@@ -166,11 +167,18 @@
 			return String(Player?.Name || "").trim();
 		}
 	}
+	/** @param {string} rest the title without the notification count */
+	function gameNamesTab(rest) {
+		if (/\s\u2022\s/.test(rest)) return true; // the game's "Name • Bondage Club"
+		const names = [titleName(), typeof Player !== "undefined" ? String(Player?.Name || "").trim() : ""].filter(Boolean);
+		return names.some((n) => rest.includes(n));
+	}
 	/** @param {string} base */
 	function wantTitle(base) {
 		const m = /^(\(\d+\)\s*)?([\s\S]*)$/.exec(base) || ["", "", base];
 		const marks = [...titleMarks.values()].filter(Boolean).join("");
-		const name = titleOn() ? titleName() : "";
+		// R135 and later write the name themselves ("Sky • Bondage Club"): then only the markers are added
+		const name = titleOn() && !gameNamesTab(m[2]) ? titleName() : "";
 		return `${m[1] || ""}${marks ? `${marks} ` : ""}${name ? `${name} · ` : ""}${m[2]}`;
 	}
 	function applyTitle() {
@@ -400,7 +408,7 @@ html .toast-container{--z-index:2147483000}
 			el("h4", {}, "Browser tab"),
 			el(
 				"label",
-				{ class: "row", title: "Shows who's logged in on the browser tab, e.g. \"(3) Sky · Bondage Club\", so you can tell your game tabs apart" },
+				{ class: "row", title: "Shows who's logged in on the browser tab, e.g. \"(3) Sky · Bondage Club\", so you can tell your game tabs apart. R135 and later do this themselves; the dock then leaves the name to the game" },
 				el("input", {
 					type: "checkbox",
 					checked: titleOn(),
